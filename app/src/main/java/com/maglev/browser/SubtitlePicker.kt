@@ -36,7 +36,7 @@ class SubtitlePicker(
     private val pickLocal: () -> Unit,
     private val deliver: (Uri) -> Unit,
 ) {
-    data class Guess(val title: String, val season: Int?, val episode: Int?)
+    data class Guess(val title: String, val season: Int?, val episode: Int?, val year: Int? = null)
     private class Sub(val label: String, val url: String, val enc: String?, val ext: String, val fileId: Long = 0L)
 
     companion object {

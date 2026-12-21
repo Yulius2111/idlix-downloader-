@@ -30,6 +30,7 @@ class AssistantMenu(
     private val homeItem = Item(c, 0, "Home", home)
     private val scanItem = Item(c, 2, "Scan", scan)
     private val downItem = Item(c, 3, "Download", download)
+    private val settingsItem = Item(c, 4, "Settings", settings)
     private val playItem = Item(c, 5, "playerku", play).apply { active = true; visibility = View.GONE }
     private var lastW = 0
     private var lastH = 0
@@ -54,7 +55,7 @@ class AssistantMenu(
             leftMargin = dp(x - 42); topMargin = dp(y - 30)
         })
         put(homeItem, 62, 134); put(Item(c, 1, "Bookmark", bookmark), 150, 108); put(scanItem, 238, 134)
-        put(downItem, 102, 236); put(Item(c, 4, "Settings", settings), 198, 236); put(playItem, 150, 172)
+        put(downItem, 102, 224); put(settingsItem, 198, 224); put(playItem, 244, 224)
         addView(panel, LayoutParams(dp(300), dp(290)))
         addView(knob, LayoutParams(size, size))
         setOnClickListener { close() }
@@ -67,6 +68,16 @@ class AssistantMenu(
         scanItem.active = found; scanItem.invalidate()
         knob.badge = found; knob.invalidate()
         playItem.visibility = if (found) View.VISIBLE else View.GONE
+        bottomRow(found)
+    }
+
+    /** Baris bawah: Download, Settings, playerku (rapi di tengah, dua atau tiga tombol). */
+    private fun bottomRow(three: Boolean) {
+        val xs = if (three) listOf(56, 150, 244) else listOf(102, 198)
+        listOf(downItem, settingsItem).forEachIndexed { i, v ->
+            (v.layoutParams as LayoutParams).leftMargin = dp(xs[i] - 42); v.requestLayout()
+        }
+        (playItem.layoutParams as LayoutParams).leftMargin = dp(244 - 42); playItem.requestLayout()
     }
     fun setDownloads(n: Int) {
         downItem.label = if (n > 0) "Download $n" else "Download"; downItem.active = n > 0; downItem.invalidate()

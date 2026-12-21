@@ -1,41 +1,108 @@
 package com.maglev.browser
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.maglev.hls.HlsDownloadManager
 import kotlinx.coroutines.*
+import java.io.File
 
-/** Playerku: putar master m3u8 layar penuh; kualitas, audio, dan subtitle otomatis. */
+/**
+ * Playerku: putar master m3u8 layar penuh; kualitas dan audio otomatis.
+ * Subtitle English dicari otomatis dari addon Stremio; ada tombol Ganti subtitle, Fit, dan Fill.
+ */
 class PlayerActivity : Activity() {
     private val scope = MainScope()
     private var player: ExoPlayer? = null
+    private lateinit var view: PlayerView
+    private lateinit var fitBtn: TextView
+    private lateinit var fillBtn: TextView
+
+    private var url = ""
+    private var title = ""
+    private var season: Int? = null
+    private var episode: Int? = null
+    private var year: Int? = null
+    private var pageSubs: List<MediaItem.SubtitleConfiguration> = emptyList()
+    private var chosen: MediaItem.SubtitleConfiguration? = null
+    private var picker: AlertDialog? = null
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun toast(s: String, long: Boolean = true) =
+        Toast.makeText(this, s, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+
+    private fun chip(label: String, click: () -> Unit) = TextView(this).apply {
+        text = label; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = dp(18).toFloat() }
+        setOnClickListener { click() }
+    }
+
+    private fun setFill(fill: Boolean) {
+        view.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        (fitBtn.background as GradientDrawable).setColor(if (fill) 0x99000000.toInt() else 0xFF29B6F6.toInt())
+        (fillBtn.background as GradientDrawable).setColor(if (fill) 0xFF29B6F6.toInt() else 0x99000000.toInt())
+    }
 
     @Suppress("DEPRECATION")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val view = PlayerView(this)
-        setContentView(view)
+        view = PlayerView(this)
+        fitBtn = chip("Fit") { setFill(false) }
+        fillBtn = chip("Fill") { setFill(true) }
+        val subBtn = chip("Ganti subtitle") { changeSubtitle() }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(fitBtn); addView(fillBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            addView(subBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+        }
+        val root = FrameLayout(this).apply {
+            addView(view)
+            addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(16); rightMargin = dp(16)
+            })
+        }
+        setContentView(root)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = View.GONE
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            bar.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
+        })
+        setFill(false)
+        view.showController()
 
-        val url = intent.getStringExtra("url") ?: return finish()
+        url = intent.getStringExtra("url") ?: return finish()
+        title = intent.getStringExtra("title").orEmpty()
+        season = intent.getIntExtra("season", -1).takeIf { it >= 0 }
+        episode = intent.getIntExtra("episode", -1).takeIf { it >= 0 }
+        year = intent.getIntExtra("year", -1).takeIf { it > 0 }
         @Suppress("UNCHECKED_CAST")
         val headers = intent.getSerializableExtra("headers") as? HashMap<String, String> ?: HashMap()
-        val subs = intent.getStringArrayListExtra("subs").orEmpty().mapNotNull { s ->
+        pageSubs = intent.getStringArrayListExtra("subs").orEmpty().mapNotNull { s ->
             val path = Uri.parse(s).path.orEmpty().lowercase()
             val mime = when {
                 path.endsWith(".vtt") -> MimeTypes.TEXT_VTT
@@ -47,23 +114,98 @@ class PlayerActivity : Activity() {
         val hls = HlsDownloadManager.get(this)
         scope.launch {
             hls.preparePlayback(url, headers)
-            val source = OkHttpDataSource.Factory(hls.client).setDefaultRequestProperties(headers)
+            val http = OkHttpDataSource.Factory(hls.client).setDefaultRequestProperties(headers)
             val p = ExoPlayer.Builder(this@PlayerActivity)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(source)).build()
+                .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this@PlayerActivity, http))).build()
             player = p
             view.player = p
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setPreferredTextLanguages("id", "in", "en")
+                .setPreferredTextLanguages("en", "id", "in")
                 .setSelectUndeterminedTextLanguage(true).build()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    Toast.makeText(this@PlayerActivity, "Gagal memutar: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    toast("Gagal memutar: ${error.errorCodeName}")
                 }
             })
-            p.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
-                .setSubtitleConfigurations(subs).build())
+            p.setMediaItem(buildItem())
             p.prepare()
             p.play()
+        }
+        autoSubtitle()
+    }
+
+    private fun buildItem(): MediaItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
+        .setSubtitleConfigurations(listOfNotNull(chosen) + pageSubs).build()
+
+    /** Cari subtitle English di Stremio, pasang otomatis, dan kasih tahu lewat toast. */
+    private fun autoSubtitle() {
+        if (title.isBlank()) { toast("Judul tidak terbaca. Ketuk Ganti subtitle untuk cari manual"); return }
+        toast("Mencari subtitle English…", false)
+        scope.launch {
+            val found = try {
+                withContext(Dispatchers.IO) { AutoSubtitle.find(cacheDir, title, season, episode, year) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { null }
+            if (found == null) {
+                toast("Subtitle tidak ketemu. Ketuk Ganti subtitle untuk cari manual")
+            } else {
+                applySubtitle(found.file)
+                toast("Subtitle berhasil: ${found.info}")
+            }
+        }
+    }
+
+    /** Pasang subtitle dari file, lanjut dari posisi sekarang. */
+    private fun applySubtitle(file: File) {
+        chosen = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+            .setMimeType(if (file.name.endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+        val p = player ?: return
+        val pos = p.currentPosition
+        val playing = p.playWhenReady
+        p.setMediaItem(buildItem(), pos)
+        p.prepare()
+        p.playWhenReady = playing
+    }
+
+    /** Cari manual: ubah judul/season/episode, atau ambil file dari HP. */
+    private fun changeSubtitle() {
+        val prefs = getSharedPreferences("shell", MODE_PRIVATE)
+        val pk = SubtitlePicker(this, prefs, { SubtitlePicker.Guess(title, season, episode, year) }, { pickLocal() }) { uri ->
+            picker?.dismiss()
+            uri.path?.let { applySubtitle(File(it)); toast("Subtitle dipasang", false) }
+        }
+        picker = pk.build().also { it.show() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickLocal() {
+        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE)
+        }, 4713)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 4713 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        scope.launch {
+            val f = withContext(Dispatchers.IO) {
+                try {
+                    val text = contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) }
+                        ?.removePrefix("\uFEFF")
+                    if (text == null || "-->" !in text) null else {
+                        val ext = if (text.trimStart().startsWith("WEBVTT")) "vtt" else "srt"
+                        File(File(cacheDir, "subs").apply { mkdirs() }, "local_${System.currentTimeMillis()}.$ext")
+                            .also { it.writeText(text, Charsets.UTF_8) }
+                    }
+                } catch (_: Exception) { null }
+            }
+            if (f == null) toast("File subtitle tidak bisa dibaca") else {
+                picker?.dismiss(); applySubtitle(f); toast("Subtitle dipasang", false)
+            }
         }
     }
 
@@ -71,6 +213,7 @@ class PlayerActivity : Activity() {
 
     override fun onDestroy() {
         scope.cancel()
+        picker?.dismiss()
         player?.release()
         super.onDestroy()
     }

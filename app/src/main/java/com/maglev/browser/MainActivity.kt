@@ -192,8 +192,13 @@ class MainActivity : Activity() {
         uiScope.launch {
             try {
                 val headers = hls.probe(item.url, headerCandidates(item)).headers
+                val g = guessSubtitle(item.pageTitle.ifBlank { curTitle }, item.pageUrl.ifBlank { curUrl })
                 startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
                     .putExtra("url", item.url)
+                    .putExtra("title", g.title)
+                    .putExtra("season", g.season ?: -1)
+                    .putExtra("episode", g.episode ?: -1)
+                    .putExtra("year", g.year ?: -1)
                     .putExtra("headers", HashMap(headers))
                     .putStringArrayListExtra("subs", ArrayList(subs.distinct())))
             } catch (e: CancellationException) {
@@ -545,10 +550,9 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Tebak judul, season, episode dari judul halaman dan alamatnya. */
-    private fun guessSubtitle(): SubtitlePicker.Guess {
-        val t = curTitle
-        val u = Uri.decode(curUrl)
+    /** Tebak judul, season, episode, tahun dari judul halaman dan alamatnya. */
+    private fun guessSubtitle(t: String = curTitle, u0: String = curUrl): SubtitlePicker.Guess {
+        val u = Uri.decode(u0)
         fun num(re: String): Int? =
             Regex(re, RegexOption.IGNORE_CASE).let { r -> (r.find(t) ?: r.find(u))?.groupValues?.get(1)?.toIntOrNull() }
         var season = num("season[\\s-]*(\\d+)")
@@ -557,12 +561,14 @@ class MainActivity : Activity() {
             season = season ?: it.groupValues[1].toIntOrNull()
             episode = episode ?: it.groupValues[2].toIntOrNull()
         }
+        val year = Regex("\\b((?:19|20)\\d{2})\\b").let { r -> (r.find(t) ?: r.find(u))?.groupValues?.get(1)?.toIntOrNull() }
         val slug = Regex("/(?:series|movies?|tv|film|episodes?)/([^/?#]+)", RegexOption.IGNORE_CASE).find(u)?.groupValues?.get(1)
         var title = slug?.replace('-', ' ') ?: t
-        title = title.replace(Regex("(?i)^(nonton|watch)\\s+"), "")
+        title = title.replace(Regex("(?i)^(nonton|watch)\\s+(film|movie|serial|series)?\\s*"), "")
         title = title.split(Regex("(?i)\\s(season|episode|sub\\s|s\\d+e\\d+)|\\||–| - ")).first()
-        title = title.replace(Regex("\\s+(19|20)\\d{2}$"), "").trim()
-        return SubtitlePicker.Guess(title, season, episode)
+        val noYear = title.replace(Regex("\\s*\\(?\\b(?:19|20)\\d{2}\\b\\)?\\s*$"), "").trim()
+        if (noYear.isNotBlank()) title = noYear
+        return SubtitlePicker.Guess(title.trim(), season, episode, year)
     }
 
     @Deprecated("Deprecated in Java")
