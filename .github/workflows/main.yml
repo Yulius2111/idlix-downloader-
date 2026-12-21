@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write   # perlu untuk membuat Release
 
 jobs:
   build:
@@ -98,6 +98,12 @@ jobs:
           echo "SRC=$SRC" >> "$GITHUB_ENV"
           { echo "### Sumber build"; echo "$SUMMARY"; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Kemas source code (dasar + semua patch)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd "$SRC" && zip -qr "$RUNNER_TEMP/Maglev-source-${{ github.run_number }}.zip" .)
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -133,6 +139,22 @@ jobs:
           name: Maglev-apk-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
+
+      - name: Simpan ke Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="build-${{ github.run_number }}"
+          FILES=(dist/*.apk "$RUNNER_TEMP/Maglev-source-${{ github.run_number }}.zip")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" \
+              --title "Maglev build ${{ github.run_number }}" \
+              --notes "APK dan source code gabungan dari commit $GITHUB_SHA"
+          fi
 
       - name: Unggah laporan kalau gagal
         if: failure()
