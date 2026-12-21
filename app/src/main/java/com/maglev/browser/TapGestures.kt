@@ -58,6 +58,7 @@ class TapGestures(
     private val blocked: () -> Boolean,
     private val onSingle: () -> Unit,
     private val onMulti: (Int) -> Unit,
+    private val swipe: SwipeControls,
 ) {
     private val h = Handler(Looper.getMainLooper())
     private val slop = ViewConfiguration.get(act).scaledTouchSlop
@@ -71,15 +72,27 @@ class TapGestures(
     fun attach(v: View) {
         var downX = 0f; var downY = 0f; var downT = 0L
         var tap = false
+        var one = false; var swiping = false
         v.setOnTouchListener { _, e ->
             fun moved() = abs(e.x - downX) > slop || abs(e.y - downY) > slop
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { tap = true; downX = e.x; downY = e.y; downT = e.eventTime }
-                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tap = false
-                MotionEvent.ACTION_MOVE -> if (e.pointerCount > 1 || moved() || e.eventTime - downT > 400L) tap = false
+                MotionEvent.ACTION_DOWN -> { one = true; swiping = false; tap = true; downX = e.x; downY = e.y; downT = e.eventTime }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> { tap = false; one = false; swipe.end() }
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.pointerCount > 1 || moved() || e.eventTime - downT > 400L) tap = false
+                    val dy = downY - e.y
+                    // geser tegak; tepi atas/bawah diabaikan (gesture sistem)
+                    if (one && !swiping && !blocked() && abs(dy) > slop * 2 && abs(dy) > abs(e.x - downX) * 1.5f &&
+                        downY > v.height * 0.1f && downY < v.height * 0.9f) {
+                        swiping = true
+                        swipe.start(downX < v.width / 2f)
+                    }
+                    if (one && swiping) swipe.move(dy / (v.height * 0.8f))
+                }
                 MotionEvent.ACTION_UP -> {
                     if (tap && !moved() && e.eventTime - downT <= 400L && !blocked()) register(downX, downY)
                     tap = false
+                    swipe.end()
                 }
             }
             false

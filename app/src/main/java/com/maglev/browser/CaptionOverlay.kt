@@ -39,7 +39,9 @@ class CaptionOverlay(
     private fun dp(v: Int) = (v * d).toInt()
 
     private lateinit var root: FrameLayout
-    private val caption = TextView(act)
+    private val caption = OutlineText(act)
+    private var bottomDp = 24
+    private var controls = false
     private val scrim = View(act)
     private val bubble = LinearLayout(act)
     private val meaningView = TextView(act)
@@ -71,7 +73,6 @@ class CaptionOverlay(
 
         caption.apply {
             textSize = 20f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-            setShadowLayer(6f, 2f, 2f, Color.BLACK)
             setPadding(dp(10), dp(4), dp(10), dp(4))
             background = GradientDrawable().apply { setColor(0x80000000.toInt()); cornerRadius = dp(6).toFloat() }
             visibility = View.GONE
@@ -101,6 +102,31 @@ class CaptionOverlay(
         bubble.visibility = View.GONE
         bubble.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         root.addView(bubble, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+    }
+
+    /** Gaya: ukuran (sp), garis tepi (dp), latar hitam 0..100 %, jarak dari bawah (dp). */
+    fun style(size: Int, outline: Int, bg: Int, bottom: Int) {
+        caption.textSize = size.toFloat()
+        caption.stroke = outline * d
+        (caption.background as GradientDrawable).setColor(Color.argb(bg * 255 / 100, 0, 0, 0))
+        bottomDp = bottom
+        move()
+        caption.invalidate()
+    }
+
+    /** Saat bar kontrol tampil, subtitle tidak boleh tertutup. */
+    fun setControls(shown: Boolean) { controls = shown; move() }
+
+    private fun move() {
+        val lp = caption.layoutParams as FrameLayout.LayoutParams
+        lp.bottomMargin = dp(if (controls) max(bottomDp, 90) else bottomDp)
+        caption.layoutParams = lp
+    }
+
+    /** Contoh teks saat menu pengaturan dibuka dan belum ada subtitle. */
+    fun preview(on: Boolean) {
+        if (on && text.isBlank()) { caption.text = "Contoh subtitle"; caption.visibility = View.VISIBLE }
+        else if (!on) { render(); caption.visibility = if (text.isBlank()) View.GONE else View.VISIBLE }
     }
 
     /** Teks subtitle yang sedang tampil ("" = kosong). */
@@ -180,5 +206,22 @@ class CaptionOverlay(
         bubble.visibility = View.GONE
         render()
         if (resume) resumePlayer()
+    }
+}
+
+/** TextView dengan garis tepi hitam. */
+class OutlineText(ctx: Context) : TextView(ctx) {
+    var stroke = 0f
+
+    override fun onDraw(c: Canvas) {
+        val l = layout
+        if (l != null && stroke > 0f) {
+            val old = paint.color
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = stroke * 2; paint.strokeJoin = Paint.Join.ROUND
+            paint.color = Color.BLACK
+            c.save(); c.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat()); l.draw(c); c.restore()
+            paint.style = Paint.Style.FILL; paint.color = old
+        }
+        super.onDraw(c)
     }
 }

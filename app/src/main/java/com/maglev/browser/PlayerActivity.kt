@@ -3,15 +3,13 @@ package com.maglev.browser
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.C
@@ -34,14 +32,12 @@ import kotlin.math.max
 
 /**
  * Playerku: putar master m3u8 layar penuh; kualitas dan audio otomatis.
- * Subtitle English dicari otomatis dari addon Stremio; ada tombol Ganti subtitle, Fit, dan Fill.
+ * Subtitle English dicari otomatis dari addon Stremio; pengaturan ada di tombol ⋮ kanan atas.
  */
 class PlayerActivity : Activity() {
     private val scope = MainScope()
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
-    private lateinit var fitBtn: TextView
-    private lateinit var fillBtn: TextView
     private lateinit var overlay: CaptionOverlay
     private lateinit var taps: TapGestures
     private var fileStarts: List<Long> = emptyList()   // awal tiap baris dari file subtitle terpasang
@@ -61,17 +57,22 @@ class PlayerActivity : Activity() {
     private fun toast(s: String, long: Boolean = true) =
         Toast.makeText(this, s, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
-    private fun chip(label: String, click: () -> Unit) = TextView(this).apply {
-        text = label; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
-        setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = dp(18).toFloat() }
-        setOnClickListener { click() }
-    }
+    private lateinit var settings: PlayerSettings
 
     private fun setFill(fill: Boolean) {
         view.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-        (fitBtn.background as GradientDrawable).setColor(if (fill) 0x99000000.toInt() else 0xFF29B6F6.toInt())
-        (fillBtn.background as GradientDrawable).setColor(if (fill) 0xFF29B6F6.toInt() else 0x99000000.toInt())
+    }
+
+    private fun immersive() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive()
     }
 
     @Suppress("DEPRECATION")
@@ -79,33 +80,33 @@ class PlayerActivity : Activity() {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = PlayerView(this)
-        fitBtn = chip("Fit") { setFill(false) }
-        fillBtn = chip("Fill") { setFill(true) }
-        val subBtn = chip("Ganti subtitle") { changeSubtitle() }
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(fitBtn); addView(fillBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-            addView(subBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        }
         val ripple = RippleView(this)
         val root = FrameLayout(this).apply { addView(view); addView(ripple, FrameLayout.LayoutParams(-1, -1)) }
         overlay = CaptionOverlay(this, WordHistory(this), { player?.pause() }, { player?.play() }).also { it.attach(root) }
-        root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(16); rightMargin = dp(16)
+        // video mengisi sampai area kamera/notch (tanpa garis hitam di kiri)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        settings = PlayerSettings(this, overlay, { setFill(it) }, { changeSubtitle() })
+        val menuBtn = settings.button()
+        root.addView(menuBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(16); rightMargin = dp(24)
         })
+        val swipe = SwipeControls(this, root)
         setContentView(root)
         view.subtitleView?.visibility = View.GONE   // subtitle digambar CaptionOverlay (kata bisa diketuk)
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        immersive()
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = View.GONE
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
-            bar.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
+            menuBtn.visibility = v
+            overlay.setControls(v == View.VISIBLE)
         })
-        setFill(false)
+        setFill(settings.fill)
+        settings.applyStyle()
         view.controllerHideOnTouch = false   // ketukan tidak menyembunyikan kontrol (kontrol hilang sendiri)
         taps = TapGestures(this, ripple, { overlay.popupOpen },
             { player?.let { p -> if (p.playWhenReady) p.pause() else p.play() } },
-            { back -> previousSubtitle(back) })
+            { back -> previousSubtitle(back) }, swipe)
         taps.attach(view)
         view.showController()
 
