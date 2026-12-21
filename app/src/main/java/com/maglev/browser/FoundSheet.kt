@@ -27,6 +27,7 @@ class FoundSheet(
     private val act: Activity,
     private val items: List<FoundItem>,
     private val hidden: List<FoundItem> = emptyList(),
+    private val masters: Set<String> = emptySet(),
     private val onPick: (FoundItem) -> Unit,
 ) {
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
@@ -38,6 +39,7 @@ class FoundSheet(
     private var limit = PAGE
 
     private fun rank(i: FoundItem) = when {
+        i.url in masters -> -1
         i.stream == "hls" -> 0
         i.stream == "dash" -> 1
         i.kind == "video" -> 2
@@ -149,6 +151,15 @@ class FoundSheet(
                 if (hid) hiddenActions(item, dialog) else { dialog.dismiss(); onPick(item) }
             }
             setOnLongClickListener { copy(item.url); true }
+        }
+        if (item.url in masters) {
+            row.setBackgroundColor(0x55E53935)
+            row.addView(TextView(act).apply {
+                text = "★ MASTER · pilih ini (video + audio)"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(0xFFFF5252.toInt())
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
         }
         row.addView(TextView(act).apply {
             text = title

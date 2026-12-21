@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import android.graphics.Color
@@ -230,7 +231,27 @@ class MainActivity : Activity() {
         val list = browser.foundItems()
         val hidden = browser.hiddenItems()
         if (list.isEmpty() && hidden.isEmpty()) { Toast.makeText(this, "Belum ada file terdeteksi di halaman ini", Toast.LENGTH_SHORT).show(); return }
-        FoundSheet(this, list.filter { it.stream != null }, emptyList()) { pickFound(it) }.show()
+        val streams = list.filter { it.stream != null }
+        Toast.makeText(this, "Mencari master…", Toast.LENGTH_SHORT).show()
+        uiScope.launch {
+            // Master dikenali dari isi playlist (punya daftar kualitas), bukan dari nama berkasnya.
+            val masters = kotlinx.coroutines.coroutineScope {
+                streams.filter { it.stream == "hls" }.take(12).map { item ->
+                    async {
+                        kotlinx.coroutines.withTimeoutOrNull(6000) {
+                            try {
+                                item.url.takeIf { hls.probe(item.url, headerCandidates(item)).variants.isNotEmpty() }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                }.mapNotNull { it.await() }.toSet()
+            }
+            if (!isFinishing) FoundSheet(this@MainActivity, streams, emptyList(), masters) { pickFound(it) }.show()
+        }
     }
 
     private fun pickFound(item: FoundItem) {
