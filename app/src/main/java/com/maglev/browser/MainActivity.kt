@@ -54,7 +54,7 @@ class MainActivity : Activity() {
     private var canBack = false
     private var curUrl = ""
     private var curTitle = ""
-    private val home = "https://www.google.com/"
+    private val home = "https://z4.idlixku.com/"
     private var barHeight = 0
     private var barShown = true
     private var barAnim: ValueAnimator? = null
