@@ -1,0 +1,568 @@
+package com.maglev.browser
+
+import android.Manifest
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.widget.FrameLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import com.maglev.engine.browser.FoundItem
+import com.maglev.hls.HlsDownloadManager
+import com.maglev.hls.HlsDownloadService
+import com.maglev.hls.Probe
+import com.maglev.hls.Variant
+import com.maglev.hls.isActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.content.Intent
+import android.net.Uri
+import android.webkit.ValueCallback
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.maglev.engine.browser.MaglevBrowserView
+import expo.modules.kotlin.AppContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+    private lateinit var browser: MaglevBrowserView
+    private lateinit var address: EditText
+    private lateinit var bar: LinearLayout
+    private lateinit var star: TextView
+    private val prefs by lazy { getSharedPreferences("shell", MODE_PRIVATE) }
+    private var canBack = false
+    private var curUrl = ""
+    private var curTitle = ""
+    private val home = "https://www.google.com/"
+    private var barHeight = 0
+    private var barShown = true
+    private var barAnim: ValueAnimator? = null
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val fileRequest = 4711
+    private var keepCallback = false
+    private var lastMultiple = false
+    private var chooserDialog: AlertDialog? = null
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var hls: HlsDownloadManager
+    private lateinit var foundFab: TextView
+    private lateinit var dlBtn: TextView
+    private var downloadsSheet: DownloadsSheet? = null
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        browser = MaglevBrowserView(this, AppContext(this))
+        window.decorView.post { browser.setNetLog(true) }
+        browser.orientation = LinearLayout.VERTICAL
+        browser.onEvent = { name, data -> runOnUiThread { event(name, data as? Map<*, *>) } }
+
+        address = EditText(this).apply {
+            hint = "Cari atau ketik alamat"
+            setSingleLine()
+            setSelectAllOnFocus(true)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setPadding(dp(14), 0, dp(14), 0)
+            background = GradientDrawable().apply { setColor(0xFF2B2B2B.toInt()); cornerRadius = dp(20).toFloat() }
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, _, _ -> browser.loadTyped(toUrl(text.toString())); clearFocus(); true }
+        }
+        fun icon(label: String, click: () -> Unit, long: (() -> Unit)? = null) = TextView(this).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setOnClickListener { click() }
+            if (long != null) setOnLongClickListener { long(); true }
+        }
+        star = icon("☆", { bookmarkMenu() })
+        val homeBtn = icon("⌂", { browser.loadTyped(home) }, { settings() })
+        dlBtn = icon("⇩", { openDownloads() }).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f) }
+
+        bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF161616.toInt())
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+            addView(address, LinearLayout.LayoutParams(0, dp(40), 1f))
+            addView(dlBtn, LinearLayout.LayoutParams(dp(48), dp(44)))
+            addView(star, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(homeBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+        barHeight = dp(52)
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            addView(bar, LinearLayout.LayoutParams(-1, barHeight))
+            addView(browser, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        // Tombol file di kanan bawah: muncul kalau halaman punya file/stream yang terdeteksi.
+        foundFab = TextView(this).apply {
+            text = "📁"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), 0, dp(16), 0)
+            background = GradientDrawable().apply { setColor(0xFF1E88E5.toInt()); cornerRadius = dp(24).toFloat() }
+            elevation = dp(6).toFloat()
+            visibility = View.GONE
+            setOnClickListener { showFound() }
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(column, FrameLayout.LayoutParams(-1, -1))
+            addView(foundFab, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, dp(16), dp(28))
+            })
+        })
+
+        hls = HlsDownloadManager.get(this)
+        uiScope.launch {
+            hls.items.collect { list ->
+                val n = list.count { it.isActive }
+                dlBtn.text = if (n > 0) "⇩$n" else "⇩"
+                dlBtn.setTextColor(if (n > 0) 0xFF64B5F6.toInt() else Color.WHITE)
+            }
+        }
+        if (intent?.getBooleanExtra(HlsDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) openDownloads()
+
+        browser.onFileChooser = { cb, multiple ->
+            finishChooser(null)
+            fileCallback = cb
+            keepCallback = false
+            lastMultiple = multiple
+            val picker = SubtitlePicker(this, prefs, { guessSubtitle() }, { pickLocalFile() }, { uri ->
+                keepCallback = true
+                finishChooser(arrayOf(uri))
+                chooserDialog?.dismiss()
+            })
+            chooserDialog = picker.build().also { d ->
+                d.setOnDismissListener { if (!keepCallback) finishChooser(null) }
+                d.show()
+            }
+        }
+        browser.onScrollDelta = { dy, y ->
+            runOnUiThread {
+                when {
+                    y <= 0 || dy < -6 -> showBar(true)
+                    dy > 6 && !address.hasFocus() -> showBar(false)
+                }
+            }
+        }
+
+        browser.setTabId("main")
+        apply()
+        browser.setActive(true)
+        browser.setUrlSource("link")
+        browser.setUrl(intent?.dataString ?: home)
+        browser.applyProps()
+    }
+
+    /** Bar atas naik keluar layar saat digulir turun, muncul lagi saat digulir naik. */
+    private fun showBar(show: Boolean) {
+        if (show == barShown) return
+        barShown = show
+        barAnim?.cancel()
+        val lp = bar.layoutParams as LinearLayout.LayoutParams
+        val from = lp.topMargin
+        val to = if (show) 0 else -barHeight
+        barAnim = ValueAnimator.ofInt(from, to).apply {
+            duration = 180
+            addUpdateListener { lp.topMargin = it.animatedValue as Int; bar.layoutParams = lp }
+            start()
+        }
+    }
+
+    private fun apply() {
+        browser.setAdBlock(prefs.getBoolean("ads", true))
+        browser.setBlockVideo(prefs.getBoolean("mp4", true))
+        browser.setPopupPolicy("block")
+        browser.setBlockThirdPartyCookies(true)
+        browser.setHttpsFirst(true)
+    }
+
+    private fun event(name: String, data: Map<*, *>?) {
+        if (name == "onFound") { refreshFound(); return }
+        val url = data?.get("url") as? String ?: return
+        if (name == "onPage") {
+            canBack = data["canGoBack"] == true
+            curUrl = url
+            curTitle = (data["title"] as? String)?.takeIf { it.isNotBlank() } ?: url
+            if (!address.hasFocus()) address.setText(url)
+            refreshStar()
+            refreshFound()
+        }
+        if (name == "onBlockedPage") AlertDialog.Builder(this).setTitle("Halaman diblokir").setMessage(url)
+            .setPositiveButton("Tetap buka") { _, _ -> browser.openAnyway(url) }
+            .setNegativeButton("Tutup", null).show()
+    }
+
+    // ---- File terdeteksi + unduhan HLS ----
+    private fun refreshFound() {
+        val n = browser.foundCount()
+        foundFab.visibility = if (n > 0) View.VISIBLE else View.GONE
+        foundFab.text = "📁 $n"
+    }
+
+    private fun showFound() {
+        val list = browser.foundItems()
+        val hidden = browser.hiddenItems()
+        if (list.isEmpty() && hidden.isEmpty()) { Toast.makeText(this, "Belum ada file terdeteksi di halaman ini", Toast.LENGTH_SHORT).show(); return }
+        FoundSheet(this, list.filter { it.stream != null }, emptyList()) { pickFound(it) }.show()
+    }
+
+    private fun pickFound(item: FoundItem) {
+        when {
+            item.stream == "hls" -> startHls(item)
+            item.stream == "dash" -> Toast.makeText(this, "Stream DASH (.mpd) belum didukung. Cari yang .m3u8 di daftar.", Toast.LENGTH_LONG).show()
+            else -> downloadDirect(item)
+        }
+    }
+
+    private fun openDownloads() {
+        if (downloadsSheet?.isShowing == true) return
+        downloadsSheet = DownloadsSheet(
+            this, hls, uiScope,
+        ) { manualCandidates(it) }.also { it.show() }
+    }
+
+    private fun ensureNotifPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 77)
+    }
+
+    private fun originOf(u: String): String? {
+        val x = Uri.parse(u)
+        val scheme = x.scheme ?: return null
+        val auth = x.authority ?: return null
+        return "$scheme://$auth"
+    }
+
+    /** Header yang dicoba berurutan: tiap User-Agent yang dilihat browser, dengan dan tanpa Origin. */
+    private fun headerCandidates(item: FoundItem): List<Map<String, String>> {
+        val uas = (item.userAgents + listOfNotNull(item.userAgent, browser.pageUserAgent().takeIf { it.isNotBlank() }))
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().ifEmpty { listOf(DEFAULT_UA) }
+        val ref = (item.referer ?: item.pageUrl).takeIf { it.startsWith("http", ignoreCase = true) }
+        val origin = ref?.let { originOf(it) }
+        val out = ArrayList<Map<String, String>>()
+        for (ua in uas) {
+            if (ref != null && origin != null) out.add(mapOf("User-Agent" to ua, "Referer" to ref, "Origin" to origin))
+            if (ref != null) out.add(mapOf("User-Agent" to ua, "Referer" to ref)) else out.add(mapOf("User-Agent" to ua))
+        }
+        return out.distinct()
+    }
+
+    /** Kandidat header untuk Analyst manual: UA browser dan UA bawaan, dengan Referer/Origin halaman yang sedang dibuka. */
+    private fun manualCandidates(url: String): List<Map<String, String>> {
+        val uas = listOf(browser.pageUserAgent(), DEFAULT_UA).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val ref = curUrl.takeIf { it.startsWith("http", ignoreCase = true) }
+        val origin = ref?.let { originOf(it) }
+        val out = ArrayList<Map<String, String>>()
+        for (ua in uas) {
+            if (ref != null && origin != null) out.add(mapOf("User-Agent" to ua, "Referer" to ref, "Origin" to origin))
+            if (ref != null) out.add(mapOf("User-Agent" to ua, "Referer" to ref))
+            out.add(mapOf("User-Agent" to ua))
+        }
+        return out.distinct()
+    }
+
+    private fun suggestName(item: FoundItem): String {
+        val raw = item.pageTitle.ifBlank { curTitle }.ifBlank { item.name.substringBeforeLast('.') }
+        val clean = raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trim('.').take(100)
+        return clean.ifBlank { "video" }
+    }
+
+    private fun startHls(item: FoundItem) {
+        ensureNotifPermission()
+        val candidates = headerCandidates(item)
+        Toast.makeText(this, "Memeriksa playlist…", Toast.LENGTH_SHORT).show()
+        uiScope.launch {
+            try {
+                val probe = hls.probe(item.url, candidates)
+                // Playlist tunggal bisa jadi hanya video: cari master induk atau pasangan audionya.
+                val parent = if (probe.variants.isEmpty()) findMaster(item) else null
+                if (parent != null) askQuality(parent.first, parent.second)
+                else {
+                    val audio = if (probe.variants.isNotEmpty()) null else {
+                        val others = browser.foundItems().filter { it.stream == "hls" && it.url != item.url }.map { it.url }
+                        try {
+                            hls.audioSource(item.url, probe.headers, others.take(12)).takeIf { it != item.url }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            Toast.makeText(this@MainActivity, "⚠ Audio belum ditemukan, video bisa tanpa suara. Putar dulu videonya lalu coba lagi.", Toast.LENGTH_LONG).show()
+                            null
+                        }
+                    }
+                    askQuality(item, if (audio == null) probe else Probe(probe.headers, listOf(Variant(item.url, 0L, 0, 0, audio))))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isFinishing) return@launch
+                val msg = e.message ?: e.javaClass.simpleName
+                AlertDialog.Builder(this@MainActivity).setTitle("Playlist tidak bisa dibuka")
+                    .setMessage("$msg\n\nCoba putar videonya sebentar lalu pilih lagi, atau tetap coba unduh.")
+                    .setPositiveButton("Tetap coba") { _, _ -> askQuality(item, Probe(candidates.first(), emptyList())) }
+                    .setNegativeButton("Tutup", null).show()
+            }
+        }
+    }
+
+    /** Cari master di daftar temuan yang memuat [item] sebagai video atau audionya; varian itu ditaruh di urutan pertama. */
+    private suspend fun findMaster(item: FoundItem): Pair<FoundItem, Probe>? {
+        val target = item.url.substringBefore('?')
+        val others = browser.foundItems().filter { it.stream == "hls" && it.url != item.url }.take(12)
+        for (other in others) {
+            val probe = try {
+                hls.probe(other.url, headerCandidates(other))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                continue
+            }
+            val match = probe.variants.firstOrNull {
+                it.url.substringBefore('?') == target || it.audioUrl?.substringBefore('?') == target
+            } ?: continue
+            return other to probe
+        }
+        return null
+    }
+
+    private fun askQuality(item: FoundItem, probe: Probe) {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(4)) }
+        col.addView(TextView(this).apply { text = "Nama file (.mp4)"; setTextColor(Color.GRAY) })
+        val name = EditText(this).apply {
+            setText(suggestName(item)); setSingleLine(); setTextColor(Color.WHITE); setSelectAllOnFocus(true)
+        }
+        col.addView(name)
+        val options = ArrayList<Variant?>()
+        val radios = ArrayList<RadioButton>()
+        if (probe.variants.isNotEmpty()) {
+            col.addView(TextView(this).apply { text = "Kualitas"; setTextColor(Color.GRAY); setPadding(0, dp(12), 0, 0) })
+            val group = RadioGroup(this)
+            fun add(label: String, v: Variant?) {
+                val r = RadioButton(this).apply { id = View.generateViewId(); text = label; setTextColor(Color.WHITE) }
+                radios += r; options += v; group.addView(r)
+            }
+            add("Tertinggi (otomatis)", null)
+            probe.variants.forEach { add(it.label, it) }
+            group.check(radios[0].id)
+            col.addView(group)
+        }
+        AlertDialog.Builder(this).setTitle("Unduh video + audio + subtitle")
+            .setView(ScrollView(this).apply { addView(col) })
+            .setPositiveButton("Unduh") { _, _ ->
+                val v = options.getOrNull(radios.indexOfFirst { it.isChecked }) ?: probe.variants.firstOrNull()
+                val raw = name.text.toString().trim().ifEmpty { suggestName(item) }
+                val clean = raw.removeSuffix(".mp4").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").ifBlank { "video" }
+                val subs = (browser.foundItems() + browser.hiddenItems())
+                    .filter { it.ext?.lowercase() in setOf("vtt", "srt") }.map { it.url }
+                hls.enqueue(clean, item.url, probe.headers, v?.url, v?.audioUrl, 6, subtitles = subs)
+                Toast.makeText(this, "Mulai mengunduh. Lihat progres di tombol ⇩", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Batal", null).show()
+    }
+
+    /** File biasa (bukan stream): diserahkan ke pengunduh bawaan Android, tersimpan di folder Download. */
+    private fun downloadDirect(item: FoundItem) {
+        try {
+            val ua = (item.userAgent ?: browser.pageUserAgent()).trim()
+            val fileName = URLUtil.guessFileName(item.url, null, item.mime)
+            val req = android.app.DownloadManager.Request(Uri.parse(item.url)).apply {
+                if (ua.isNotEmpty()) addRequestHeader("User-Agent", ua)
+                (item.referer ?: item.pageUrl).takeIf { it.startsWith("http", ignoreCase = true) }?.let { addRequestHeader("Referer", it) }
+                CookieManager.getInstance().getCookie(item.url)?.takeIf { it.isNotBlank() }?.let { addRequestHeader("Cookie", it) }
+                setTitle(fileName)
+                setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            (getSystemService(DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(req)
+            Toast.makeText(this, "Mengunduh $fileName ke folder Download", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Gagal mulai unduh: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(HlsDownloadService.EXTRA_OPEN_DOWNLOADS, false)) openDownloads()
+    }
+
+    // ---- Bookmark ----
+    private fun loadBookmarks(): JSONArray = try { JSONArray(prefs.getString("bookmarks", "[]")) } catch (_: Exception) { JSONArray() }
+    private fun saveBookmarks(a: JSONArray) = prefs.edit().putString("bookmarks", a.toString()).apply()
+    private fun isBookmarked(url: String): Boolean {
+        val a = loadBookmarks()
+        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("url") == url) return true
+        return false
+    }
+    private fun refreshStar() { star.text = if (isBookmarked(curUrl)) "★" else "☆" }
+
+    private fun bookmarkMenu() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val scroll = ScrollView(this).apply { addView(col) }
+        val dialog = AlertDialog.Builder(this).setView(scroll).create()
+        fun rebuild() {
+            col.removeAllViews()
+            col.addView(TextView(this).apply {
+                text = "＋  Simpan halaman ini"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(Color.WHITE)
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+                setOnClickListener {
+                    if (curUrl.isBlank()) return@setOnClickListener
+                    if (isBookmarked(curUrl)) Toast.makeText(context, "Sudah tersimpan", Toast.LENGTH_SHORT).show()
+                    else {
+                        val a = loadBookmarks()
+                        a.put(JSONObject().put("title", curTitle).put("url", curUrl))
+                        saveBookmarks(a)
+                        refreshStar()
+                        Toast.makeText(context, "Tersimpan", Toast.LENGTH_SHORT).show()
+                        rebuild()
+                    }
+                }
+            })
+            val a = loadBookmarks()
+            if (a.length() == 0) col.addView(TextView(this).apply {
+                text = "Belum ada bookmark"; setTextColor(Color.GRAY); setPadding(dp(12), dp(10), dp(12), dp(10))
+            })
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                row.addView(TextView(this).apply {
+                    text = o.optString("title").ifBlank { o.optString("url") }
+                    setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(12), dp(12), dp(8), dp(12))
+                    setOnClickListener { browser.loadTyped(o.optString("url")); dialog.dismiss() }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(TextView(this).apply {
+                    text = "🗑"; setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); gravity = Gravity.CENTER
+                    setOnClickListener {
+                        val cur = loadBookmarks(); val out = JSONArray()
+                        for (j in 0 until cur.length()) if (j != i) out.put(cur.getJSONObject(j))
+                        saveBookmarks(out); refreshStar(); rebuild()
+                    }
+                }, LinearLayout.LayoutParams(dp(48), dp(44)))
+                col.addView(row)
+            }
+        }
+        rebuild()
+        dialog.show()
+    }
+
+    private fun toUrl(input: String): String {
+        val t = input.trim()
+        return when {
+            t.startsWith("http://") || t.startsWith("https://") -> t
+            '.' in t && ' ' !in t -> "https://$t"
+            else -> "https://www.google.com/search?q=" + Uri.encode(t)
+        }
+    }
+
+    /** Setelan: tekan lama tombol ⌂. */
+    private fun settings() {
+        val keys = arrayOf("ads", "mp4")
+        AlertDialog.Builder(this).setTitle("Setelan")
+            .setMultiChoiceItems(arrayOf("Blokir iklan", "Blokir video MP4"),
+                BooleanArray(2) { prefs.getBoolean(keys[it], true) }) { _, i, v -> prefs.edit().putBoolean(keys[i], v).apply() }
+            .setPositiveButton("Terapkan") { _, _ -> apply(); browser.reload() }
+            .show()
+    }
+
+    private fun finishChooser(uris: Array<Uri>?) {
+        val cb = fileCallback ?: return
+        fileCallback = null
+        cb.onReceiveValue(uris)
+    }
+
+    private fun pickLocalFile() {
+        keepCallback = true
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, lastMultiple)
+        }
+        try {
+            startActivityForResult(Intent.createChooser(i, "Pilih file"), fileRequest)
+            chooserDialog?.dismiss()
+        } catch (_: Exception) {
+            keepCallback = false
+            finishChooser(null)
+            chooserDialog?.dismiss()
+        }
+    }
+
+    /** Tebak judul, season, episode dari judul halaman dan alamatnya. */
+    private fun guessSubtitle(): SubtitlePicker.Guess {
+        val t = curTitle
+        val u = Uri.decode(curUrl)
+        fun num(re: String): Int? =
+            Regex(re, RegexOption.IGNORE_CASE).let { r -> (r.find(t) ?: r.find(u))?.groupValues?.get(1)?.toIntOrNull() }
+        var season = num("season[\\s-]*(\\d+)")
+        var episode = num("episode[\\s-]*(\\d+)")
+        Regex("\\bS(\\d{1,2})\\s*E(\\d{1,3})\\b", RegexOption.IGNORE_CASE).find(t)?.let {
+            season = season ?: it.groupValues[1].toIntOrNull()
+            episode = episode ?: it.groupValues[2].toIntOrNull()
+        }
+        val slug = Regex("/(?:series|movies?|tv|film|episodes?)/([^/?#]+)", RegexOption.IGNORE_CASE).find(u)?.groupValues?.get(1)
+        var title = slug?.replace('-', ' ') ?: t
+        title = title.replace(Regex("(?i)^(nonton|watch)\\s+"), "")
+        title = title.split(Regex("(?i)\\s(season|episode|sub\\s|s\\d+e\\d+)|\\||–| - ")).first()
+        title = title.replace(Regex("\\s+(19|20)\\d{2}$"), "").trim()
+        return SubtitlePicker.Guess(title, season, episode)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != fileRequest) { super.onActivityResult(requestCode, resultCode, data); return }
+        val uris = ArrayList<Uri>()
+        if (resultCode == RESULT_OK && data != null) {
+            data.data?.let { uris.add(it) }
+            data.clipData?.let { c -> for (k in 0 until c.itemCount) uris.add(c.getItemAt(k).uri) }
+        }
+        keepCallback = false
+        finishChooser(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    override fun onDestroy() {
+        uiScope.cancel()
+        browser.destroyBrowser()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (canBack) browser.goBack() else super.onBackPressed()
+    }
+
+    private companion object {
+        const val DEFAULT_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    }
+}

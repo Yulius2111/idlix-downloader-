@@ -130,3 +130,63 @@ Zip ini tanpa `settings.gradle`, jadi workflow memperlakukannya sebagai patch: c
 
 - Ganti ikon jadi 📽️ dan nama jadi "Film Merah".
 - Ide (belum diputuskan): mode arsip mentah, yaitu simpan potongan penyamaran apa adanya lalu gabung ke MP4 belakangan di ponsel.
+
+---
+
+# Catatan lanjutan (2026-12-21)
+
+## Cara update repo
+
+1. Unggah **satu** zip ke root repo (lewat web GitHub: Add file → Upload files).
+2. Workflow otomatis mengekstrak, meng-commit source, menghapus zip, lalu build. APK ada di **Releases**.
+
+- Zip berisi `settings.gradle` = proyek lengkap: semua source lama diganti (folder `.github` tidak disentuh).
+- Zip tanpa `settings.gradle` = update: hanya file di dalamnya yang ditimpa, path penuh dari root (mis. `app/src/main/java/...`). Update tidak bisa menghapus file.
+- `.github/workflows/main.yml` tidak bisa diubah lewat zip; edit langsung di GitHub.
+- Build ulang tanpa zip: Actions → Build APK Maglev → Run workflow.
+
+## Cara mengunduh
+
+Putar videonya beberapa detik → **📁** → pilih HLS → **Unduh**: video, audio, dan subtitle sekaligus. Subtitle disimpan sebagai file `.vtt`/`.srt` di Download dengan nama sama. Progres di **⇩**. Menu test sudah dihapus; bagian tabel uji di bawah hanya catatan.
+
+## Masalah video senyap
+
+**Gejala:** MP4 punya gambar tetapi tidak ada suara.
+
+**Penyebab:** server memakai audio terpisah. Satu playlist hanya berisi video (`avc1`), playlist lain hanya audio (`mp4a`), dan master (`config-….json`) menghubungkan keduanya. Mengunduh playlist video saja menghasilkan file senyap.
+
+**Solusi:** `audioSource` di `HlsDownloadManager.kt`: (1) master → ambil audio rendition; (2) playlist hanya video → cari master yang memuatnya; (3) cari playlist audio saja dengan durasi sama (selisih maksimal 2% atau 5 detik); (4) kalau tidak ketemu, tampilkan peringatan. Audio saja disimpan sebagai `.m4a`; kalau audio menyatu dengan video, kualitas terendah diunduh dan videonya dibuang.
+
+**Dugaan yang diuji dan tidak terbukti (pada potongan awal sekitar 6 detik):**
+
+| Dugaan | Hasil |
+|---|---|
+| `esds` rusak | Tetap `1210` (AAC-LC, 44,1 kHz, stereo) |
+| Penggabung Media3 bermasalah | Hasil sama dengan muxer Android, keduanya bersuara |
+| Perubahan `stts` / `bufferSizeDB` | Wajar setelah penggabungan |
+
+Catatan: baris `[frame] sumber: 0 frame` pada Test adalah kelemahan pemeriksa untuk potongan fMP4, bukan tanda audio rusak.
+
+## Skema penyamaran
+
+| Lapis | Yang terlihat | Isi sebenarnya |
+|---|---|---|
+| Master | `config-NNNNNN.json` | playlist M3U8 (daftar kualitas + audio) |
+| Media | `data-NNNNNN.json` | playlist M3U8 (daftar segmen) |
+| Segmen | `.css .gif .html .jpg .js .png .svg .webp` | fMP4 (packager: shaka-packager) atau MPEG-TS |
+
+- Jalur `/v/zN/<id>/`: HLS v6, fMP4 dengan `#EXT-X-MAP`, tanpa enkripsi pada yang diuji.
+- Jalur `/v/<hash>/`: HLS v3, MPEG-TS.
+- Jangan percaya nama atau ekstensi: baca isi playlist, Content-Type, dan byte awal (`#EXTM3U`; `ftyp`/`styp`/`moof`; `0x47` tiap 188 byte; `FFF` untuk ADTS).
+
+## Akses (HTTP 401)
+
+- Host segmen (`gN.*`) berbeda dari host playlist. Query token `t` dan `pm` hanya ada di playlist.
+- Segmen ditolak 401 lalu diterima setelah query token playlist diteruskan (`TokenCarry.kt`), hanya ke host yang disebut playlist.
+- Referer, Origin, dan User-Agent mengikuti browser. Cookie WebView tidak tersedia pada yang diuji.
+- Token bisa kedaluwarsa: putar ulang video, pilih lagi dari 📁, unduh ulang.
+- Jawaban kosong atau halaman HTML dengan HTTP 200 diulang, tidak disimpan (`Downloader.kt`).
+
+## Belum didukung
+
+DRM/SAMPLE-AES, BYTERANGE, playlist live, dan DASH.
