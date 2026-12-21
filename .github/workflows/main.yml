@@ -27,7 +27,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,6 +98,13 @@ jobs:
           echo "SRC=$SRC" >> "$GITHUB_ENV"
           { echo "### Sumber build"; echo "$SUMMARY"; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Naikkan versi (update tanpa install ulang)
+        shell: bash
+        run: |
+          N=$(( ${{ github.run_number }} + 100 ))
+          sed -i "s/versionCode [0-9]*/versionCode $N/; s/versionName '[^']*'/versionName '2.${{ github.run_number }}'/" "$SRC/app/build.gradle"
+          grep versionCode "$SRC/app/build.gradle"
+
       - name: Kemas source code (dasar + semua patch)
         shell: bash
         run: |
@@ -114,6 +121,36 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
       # Proyek tidak membawa gradlew; AGP 8.13 butuh Gradle 8.13 ke atas.
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.SRC }}/native/maglev-core
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build ad blocker (arm64)
+        working-directory: ${{ env.SRC }}/native/maglev-core
+        run: cargo ndk -t arm64-v8a --platform 24 -o ../../app/src/main/jniLibs build --release
+
+      - name: Filter lists
+        working-directory: ${{ env.SRC }}
+        run: |
+          node scripts/build-filter-lists.js app/src/main/assets/filters
+          node scripts/build-filter-resources.js app/src/main/assets/filter-resources.json
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
