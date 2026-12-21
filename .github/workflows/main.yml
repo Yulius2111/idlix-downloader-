@@ -1,0 +1,144 @@
+name: Build APK Maglev
+
+# Otomatis jalan setiap ada .zip baru di root repo, atau manual lewat tab Actions > Run workflow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*.zip'
+      - '.github/workflows/main.yml'
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Tugas Gradle'
+        type: choice
+        default: ':app:assembleRelease'
+        options:
+          - ':app:assembleRelease'
+          - ':app:assembleDebug'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # waktu commit tiap zip dipakai untuk mengurutkan patch
+
+      # Aturan zip:
+      #  - Proyek dasar  = zip TERBARU yang berisi settings.gradle (proyek lengkap).
+      #  - Patch         = zip tanpa settings.gradle (hanya file yang diubah, mis. app/src/main/java/...).
+      #                    Patch yang lebih baru dari proyek dasar ditimpakan berurutan sesuai waktu commit.
+      #                    Patch yang lebih lama dari proyek dasar dilewati (dianggap sudah termasuk).
+      - name: Unzip proyek dan terapkan patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          BASE=""; BASE_T=0
+          PATCHES=()
+          LIST="$(mktemp)"
+          for f in *.zip; do
+            t=$(git log -1 --format=%ct -- "$f" 2>/dev/null || true); t=${t:-0}
+            unzip -Z1 "$f" > "$LIST"
+            if grep -Eq '(^|/)settings\.gradle(\.kts)?$' "$LIST"; then
+              if [ "$t" -ge "$BASE_T" ]; then BASE="$f"; BASE_T=$t; fi
+            else
+              PATCHES+=("$t|$f")
+            fi
+          done
+
+          if [ -z "$BASE" ]; then
+            echo "::error::Tidak ada zip proyek lengkap (yang berisi settings.gradle) di root repo."
+            echo "Zip yang ada: $(ls *.zip 2>/dev/null | tr '\n' ' ')"
+            echo "Zip patch saja tidak cukup: unggah juga zip proyek lengkap (mis. Maglev-native.zip)."
+            exit 1
+          fi
+
+          rm -rf app_src && mkdir app_src
+          unzip -q -o "$BASE" -d app_src
+          rm -rf app_src/__MACOSX
+          SETTINGS=$(find app_src -maxdepth 3 -name 'settings.gradle*' | sort | head -1)
+          SRC=$(dirname "$SETTINGS")
+          echo "Proyek dasar: $BASE (akar proyek: $SRC)"
+          SUMMARY="**Proyek dasar:** \`$BASE\`"
+
+          APPLIED=0
+          if [ ${#PATCHES[@]} -gt 0 ]; then
+            while IFS='|' read -r t p; do
+              if [ "$t" -lt "$BASE_T" ]; then echo "Lewati patch lama: $p"; continue; fi
+              tmp=$(mktemp -d)
+              unzip -q -o "$p" -d "$tmp"
+              rm -rf "$tmp/__MACOSX"
+              # Zip yang dibungkus satu folder: masuk ke dalam folder itu.
+              while [ "$(ls -A "$tmp" | wc -l)" = 1 ]; do
+                only="$(ls -A "$tmp")"
+                [ -d "$tmp/$only" ] || break
+                echo "$only" | grep -Eq '^(app|modules|native|scripts|gradle)$' && break
+                tmp="$tmp/$only"
+              done
+              n=$(find "$tmp" -type f | wc -l)
+              cp -a "$tmp"/. "$SRC"/
+              echo "Patch diterapkan: $p ($n file)"
+              SUMMARY="$SUMMARY"$'\n'"- patch \`$p\` ($n file)"
+              APPLIED=$((APPLIED+1))
+            done < <(printf '%s\n' "${PATCHES[@]}" | sort -t'|' -k1,1n -k2,2)
+          fi
+          echo "Total patch diterapkan: $APPLIED"
+
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          { echo "### Sumber build"; echo "$SUMMARY"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      # Proyek tidak membawa gradlew; AGP 8.13 butuh Gradle 8.13 ke atas.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          TASK="${{ inputs.task || ':app:assembleRelease' }}"
+          gradle -p "$SRC" "$TASK" --no-daemon --stacktrace
+
+      - name: Kumpulkan APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find "$SRC/app/build/outputs/apk" -name '*.apk' -exec cp -v {} dist/ \;
+          ls -lh dist
+          { echo "### APK"; for f in dist/*.apk; do echo "- \`$(basename "$f")\` ($(du -h "$f" | cut -f1))"; done; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Maglev-apk-${{ github.run_number }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Unggah laporan kalau gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports-${{ github.run_number }}
+          path: |
+            app_src/**/build/reports/**
+          if-no-files-found: ignore
