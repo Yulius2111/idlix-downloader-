@@ -247,7 +247,6 @@ class DownloadsSheet(
         AlertDialog.Builder(act)
             .setTitle("Detail unduhan")
             .setView(mono(text))
-            .setPositiveButton("Analisa ulang") { _, _ -> runAnalyst(i.url, i.headers) }
             .setNeutralButton("Salin") { _, _ -> copy("Detail unduhan", text) }
             .setNegativeButton("Tutup", null)
             .show()
