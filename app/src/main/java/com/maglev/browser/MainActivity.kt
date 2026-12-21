@@ -48,6 +48,8 @@ class MainActivity : Activity() {
     private lateinit var browser: MaglevBrowserView
     private lateinit var address: EditText
     private lateinit var menu: AssistantMenu
+    private val probed = HashSet<String>()
+    private val masterUrls = HashSet<String>()
     private lateinit var star: TextView
     private val prefs by lazy { getSharedPreferences("shell", MODE_PRIVATE) }
     private var canBack = false
@@ -163,8 +165,23 @@ class MainActivity : Activity() {
 
     // ---- File terdeteksi + unduhan HLS ----
     private fun refreshFound() {
-        val n = browser.foundCount()
-        menu.setFound(browser.foundCount())
+        val hlsItems = browser.foundItems().filter { it.stream == "hls" }.take(12)
+        menu.setMaster(hlsItems.any { it.url in masterUrls })
+        for (item in hlsItems) {
+            if (!probed.add(item.url)) continue
+            uiScope.launch {
+                try {
+                    if (hls.probe(item.url, headerCandidates(item)).variants.isNotEmpty()) {
+                        masterUrls.add(item.url)
+                        menu.setMaster(browser.foundItems().any { it.url in masterUrls })
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // gagal dibaca: tombol tetap putih
+                }
+            }
+        }
     }
 
     private fun showFound() {
@@ -383,7 +400,7 @@ class MainActivity : Activity() {
         for (i in 0 until a.length()) if (a.getJSONObject(i).optString("url") == url) return true
         return false
     }
-    private fun refreshStar() { if (::menu.isInitialized) menu.setHome(curUrl.trimEnd('/') == home.trimEnd('/')) }
+    private fun refreshStar() {}
 
     private fun bookmarkMenu() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }

@@ -30,6 +30,8 @@ class AssistantMenu(
     private val homeItem = Item(c, 0, "Home", home)
     private val scanItem = Item(c, 2, "Scan", scan)
     private val downItem = Item(c, 3, "Download", download)
+    private var lastW = 0
+    private var lastH = 0
     val isOpen get() = panel.visibility == View.VISIBLE
     private val idle = Runnable { knob.animate().alpha(.5f).setDuration(600).start() }
 
@@ -44,7 +46,7 @@ class AssistantMenu(
         }
         address.setOnFocusChangeListener { v, f ->
             (v.background as GradientDrawable).setStroke(dp(if (f) 2 else 1), if (f) BLUE else 0x44FFFFFF)
-            if (f) panel.animate().y(dp(40).toFloat()).setDuration(180).start() // hindari keyboard
+            if (f) panel.animate().y(dp(8).toFloat()).setDuration(180).start() // hindari keyboard
         }
         panel.addView(address, LayoutParams(dp(260), dp(44)).apply { leftMargin = dp(20); topMargin = dp(20) })
         fun put(v: View, x: Int, y: Int) = panel.addView(v, LayoutParams(dp(84), dp(76)).apply {
@@ -59,10 +61,10 @@ class AssistantMenu(
         knob.postDelayed(idle, 3000)
     }
 
-    fun setHome(active: Boolean) { homeItem.active = active; homeItem.invalidate() }
-    fun setFound(n: Int) {
-        scanItem.label = if (n > 0) "Scan $n" else "Scan"; scanItem.active = n > 0; scanItem.invalidate()
-        knob.badge = n; knob.invalidate()
+    /** Biru hanya kalau playlist master ditemukan. */
+    fun setMaster(found: Boolean) {
+        scanItem.active = found; scanItem.invalidate()
+        knob.badge = found; knob.invalidate()
     }
     fun setDownloads(n: Int) {
         downItem.label = if (n > 0) "Download $n" else "Download"; downItem.active = n > 0; downItem.invalidate()
@@ -79,7 +81,15 @@ class AssistantMenu(
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        if (changed) post { place(false); if (isOpen) close() }
+        val w = r - l
+        val h = b - t
+        if (w == lastW && h == lastH) return
+        val rotated = w != lastW
+        lastW = w; lastH = h
+        post {
+            place(false)
+            if (isOpen && rotated) close() else if (isOpen && address.hasFocus()) panel.y = dp(8).toFloat()
+        }
     }
 
     fun open() {
@@ -106,7 +116,7 @@ class AssistantMenu(
     }
 
     private inner class Knob(c: Context) : View(c) {
-        var badge = 0
+        var badge = false
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private var wave = 0f
         private var dx = 0f
@@ -129,7 +139,7 @@ class AssistantMenu(
             dot(r * (.76f + .06f * wave), if (on) 0x6629B6F6 else 0x44FFFFFF)
             dot(r * (.62f + .04f * wave), if (on) 0xAA29B6F6.toInt() else 0x77FFFFFF)
             dot(r * .48f, if (on) BLUE else 0xFFF2F3F5.toInt())
-            if (badge > 0) { p.color = BLUE; cv.drawCircle(width - 9 * d, 9 * d, 7 * d, p) }
+            if (badge) { p.color = BLUE; cv.drawCircle(width - 9 * d, 9 * d, 7 * d, p) }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
