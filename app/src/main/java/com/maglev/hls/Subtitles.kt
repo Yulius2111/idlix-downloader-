@@ -65,6 +65,7 @@ internal object Subtitles {
                     }
                     val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: continue
                     ctx.contentResolver.openOutputStream(uri, "w")?.use { it.write(text.toByteArray()) } ?: continue
+                    moveToChosenFolder(ctx, uri, file) // satu folder dengan videonya
                 } else {
                     val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: ctx.filesDir
                     File(dir, file).writeText(text)

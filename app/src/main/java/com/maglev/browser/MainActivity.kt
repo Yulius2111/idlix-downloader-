@@ -1,7 +1,6 @@
 package com.maglev.browser
 
 import android.Manifest
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
@@ -48,16 +47,13 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var browser: MaglevBrowserView
     private lateinit var address: EditText
-    private lateinit var bar: LinearLayout
+    private lateinit var menu: AssistantMenu
     private lateinit var star: TextView
     private val prefs by lazy { getSharedPreferences("shell", MODE_PRIVATE) }
     private var canBack = false
     private var curUrl = ""
     private var curTitle = ""
     private val home = "https://z4.idlixku.com/"
-    private var barHeight = 0
-    private var barShown = true
-    private var barAnim: ValueAnimator? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val fileRequest = 4711
     private var keepCallback = false
@@ -65,8 +61,6 @@ class MainActivity : Activity() {
     private var chooserDialog: AlertDialog? = null
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var hls: HlsDownloadManager
-    private lateinit var foundFab: TextView
-    private lateinit var dlBtn: TextView
     private var downloadsSheet: DownloadsSheet? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -88,7 +82,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), 0, dp(14), 0)
             background = GradientDrawable().apply { setColor(0xFF2B2B2B.toInt()); cornerRadius = dp(20).toFloat() }
             imeOptions = EditorInfo.IME_ACTION_GO
-            setOnEditorActionListener { _, _, _ -> browser.loadTyped(toUrl(text.toString())); clearFocus(); true }
+            setOnEditorActionListener { _, _, _ -> browser.loadTyped(toUrl(text.toString())); menu.close(); true }
         }
         fun icon(label: String, click: () -> Unit, long: (() -> Unit)? = null) = TextView(this).apply {
             text = label
@@ -99,52 +93,23 @@ class MainActivity : Activity() {
             if (long != null) setOnLongClickListener { long(); true }
         }
         star = icon("☆", { bookmarkMenu() })
-        val homeBtn = icon("⌂", { browser.loadTyped(home) }, { settings() })
-        dlBtn = icon("⇩", { openDownloads() }).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f) }
-
-        bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xFF161616.toInt())
-            setPadding(dp(8), dp(4), dp(4), dp(4))
-            addView(address, LinearLayout.LayoutParams(0, dp(40), 1f))
-            addView(dlBtn, LinearLayout.LayoutParams(dp(48), dp(44)))
-            addView(star, LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(homeBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
-        }
-        barHeight = dp(52)
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
-            addView(bar, LinearLayout.LayoutParams(-1, barHeight))
             addView(browser, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        // Tombol file di kanan bawah: muncul kalau halaman punya file/stream yang terdeteksi.
-        foundFab = TextView(this).apply {
-            text = "📁"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(16), 0, dp(16), 0)
-            background = GradientDrawable().apply { setColor(0xFF1E88E5.toInt()); cornerRadius = dp(24).toFloat() }
-            elevation = dp(6).toFloat()
-            visibility = View.GONE
-            setOnClickListener { showFound() }
-        }
+        menu = AssistantMenu(this, prefs, address,
+            { browser.loadTyped(home) }, { bookmarkMenu() }, { showFound() }, { openDownloads() }, { settings() })
         setContentView(FrameLayout(this).apply {
             addView(column, FrameLayout.LayoutParams(-1, -1))
-            addView(foundFab, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(0, 0, dp(16), dp(28))
-            })
+            addView(menu, FrameLayout.LayoutParams(-1, -1))
         })
 
         hls = HlsDownloadManager.get(this)
         uiScope.launch {
             hls.items.collect { list ->
-                val n = list.count { it.isActive }
-                dlBtn.text = if (n > 0) "⇩$n" else "⇩"
-                dlBtn.setTextColor(if (n > 0) 0xFF64B5F6.toInt() else Color.WHITE)
+                menu.setDownloads(list.count { it.isActive })
             }
         }
         if (intent?.getBooleanExtra(HlsDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) openDownloads()
@@ -164,36 +129,12 @@ class MainActivity : Activity() {
                 d.show()
             }
         }
-        browser.onScrollDelta = { dy, y ->
-            runOnUiThread {
-                when {
-                    y <= 0 || dy < -6 -> showBar(true)
-                    dy > 6 && !address.hasFocus() -> showBar(false)
-                }
-            }
-        }
-
         browser.setTabId("main")
         apply()
         browser.setActive(true)
         browser.setUrlSource("link")
         browser.setUrl(intent?.dataString ?: home)
         browser.applyProps()
-    }
-
-    /** Bar atas naik keluar layar saat digulir turun, muncul lagi saat digulir naik. */
-    private fun showBar(show: Boolean) {
-        if (show == barShown) return
-        barShown = show
-        barAnim?.cancel()
-        val lp = bar.layoutParams as LinearLayout.LayoutParams
-        val from = lp.topMargin
-        val to = if (show) 0 else -barHeight
-        barAnim = ValueAnimator.ofInt(from, to).apply {
-            duration = 180
-            addUpdateListener { lp.topMargin = it.animatedValue as Int; bar.layoutParams = lp }
-            start()
-        }
     }
 
     private fun apply() {
@@ -223,8 +164,7 @@ class MainActivity : Activity() {
     // ---- File terdeteksi + unduhan HLS ----
     private fun refreshFound() {
         val n = browser.foundCount()
-        foundFab.visibility = if (n > 0) View.VISIBLE else View.GONE
-        foundFab.text = "📁 $n"
+        menu.setFound(browser.foundCount())
     }
 
     private fun showFound() {
@@ -443,7 +383,7 @@ class MainActivity : Activity() {
         for (i in 0 until a.length()) if (a.getJSONObject(i).optString("url") == url) return true
         return false
     }
-    private fun refreshStar() { star.text = if (isBookmarked(curUrl)) "★" else "☆" }
+    private fun refreshStar() { if (::menu.isInitialized) menu.setHome(curUrl.trimEnd('/') == home.trimEnd('/')) }
 
     private fun bookmarkMenu() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
@@ -507,7 +447,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Setelan: tekan lama tombol ⌂. */
+    /** Setelan: menu assistant. */
     private fun settings() {
         val keys = arrayOf("ads", "mp4")
         AlertDialog.Builder(this).setTitle("Setelan")
@@ -600,7 +540,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (canBack) browser.goBack() else super.onBackPressed()
+        if (menu.isOpen) menu.close() else if (canBack) browser.goBack() else super.onBackPressed()
     }
 
     private companion object {

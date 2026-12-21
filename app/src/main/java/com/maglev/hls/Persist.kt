@@ -66,7 +66,11 @@ internal fun moveToChosenFolder(c: Context, src: Uri, name: String): Uri {
     return try {
         val t = Uri.parse(tree)
         val dir = DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getTreeDocumentId(t))
-        val mime = if (name.endsWith(".m4a")) "audio/mp4" else "video/mp4"
+        val mime = when {
+            name.endsWith(".m4a") -> "audio/mp4"
+            name.endsWith(".mp4") -> "video/mp4"
+            else -> "application/octet-stream" // subtitle: nama dan ekstensi tidak diubah sistem
+        }
         val dst = DocumentsContract.createDocument(c.contentResolver, dir, mime, name)!!
         made = dst
         c.contentResolver.openInputStream(src)!!.use { i -> c.contentResolver.openOutputStream(dst)!!.use { i.copyTo(it) } }
