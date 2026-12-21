@@ -36,8 +36,9 @@ jobs:
       # Aturan zip:
       #  - Proyek dasar  = zip TERBARU yang berisi settings.gradle (proyek lengkap).
       #  - Patch         = zip tanpa settings.gradle (hanya file yang diubah, mis. app/src/main/java/...).
-      #                    Patch yang lebih baru dari proyek dasar ditimpakan berurutan sesuai waktu commit.
-      #                    Patch yang lebih lama dari proyek dasar dilewati (dianggap sudah termasuk).
+      #                    SEMUA patch ditimpakan ke proyek dasar, berurutan sesuai waktu commit
+      #                    (urutan commit proyek dasar vs patch tidak berpengaruh). Hapus zip patch
+      #                    yang sudah tidak dipakai supaya tidak menimpa versi yang lebih baru.
       - name: Unzip proyek dan terapkan patch
         shell: bash
         run: |
@@ -75,7 +76,6 @@ jobs:
           APPLIED=0
           if [ ${#PATCHES[@]} -gt 0 ]; then
             while IFS='|' read -r t p; do
-              if [ "$t" -lt "$BASE_T" ]; then echo "Lewati patch lama: $p"; continue; fi
               tmp=$(mktemp -d)
               unzip -q -o "$p" -d "$tmp"
               rm -rf "$tmp/__MACOSX"
