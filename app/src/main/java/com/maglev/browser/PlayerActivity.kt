@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,6 +29,8 @@ import androidx.media3.ui.PlayerView
 import com.maglev.hls.HlsDownloadManager
 import kotlinx.coroutines.*
 import java.io.File
+import java.util.TreeSet
+import kotlin.math.max
 
 /**
  * Playerku: putar master m3u8 layar penuh; kualitas dan audio otomatis.
@@ -39,6 +42,11 @@ class PlayerActivity : Activity() {
     private lateinit var view: PlayerView
     private lateinit var fitBtn: TextView
     private lateinit var fillBtn: TextView
+    private lateinit var overlay: CaptionOverlay
+    private lateinit var taps: TapGestures
+    private var fileStarts: List<Long> = emptyList()   // awal tiap baris dari file subtitle terpasang
+    private val seen = TreeSet<Long>()                 // awal baris yang pernah tampil (cadangan)
+    private var lastCue = ""
 
     private var url = ""
     private var title = ""
@@ -79,13 +87,14 @@ class PlayerActivity : Activity() {
             addView(fitBtn); addView(fillBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
             addView(subBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
         }
-        val root = FrameLayout(this).apply {
-            addView(view)
-            addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-                topMargin = dp(16); rightMargin = dp(16)
-            })
-        }
+        val ripple = RippleView(this)
+        val root = FrameLayout(this).apply { addView(view); addView(ripple, FrameLayout.LayoutParams(-1, -1)) }
+        overlay = CaptionOverlay(this, WordHistory(this), { player?.pause() }, { player?.play() }).also { it.attach(root) }
+        root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(16); rightMargin = dp(16)
+        })
         setContentView(root)
+        view.subtitleView?.visibility = View.GONE   // subtitle digambar CaptionOverlay (kata bisa diketuk)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = View.GONE
@@ -93,6 +102,11 @@ class PlayerActivity : Activity() {
             bar.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
         })
         setFill(false)
+        view.controllerHideOnTouch = false   // ketukan tidak menyembunyikan kontrol (kontrol hilang sendiri)
+        taps = TapGestures(this, ripple, { overlay.popupOpen },
+            { player?.let { p -> if (p.playWhenReady) p.pause() else p.play() } },
+            { back -> previousSubtitle(back) })
+        taps.attach(view)
         view.showController()
 
         url = intent.getStringExtra("url") ?: return finish()
@@ -126,6 +140,14 @@ class PlayerActivity : Activity() {
                 override fun onPlayerError(error: PlaybackException) {
                     toast("Gagal memutar: ${error.errorCodeName}")
                 }
+
+                override fun onCues(cueGroup: CueGroup) {
+                    val t = cueGroup.cues.mapNotNull { it.text?.toString() }.distinct().joinToString("\n")
+                        .replace(Regex("<[^>]*>|\\{[^}]*\\}"), "").trim()
+                    if (t.isNotEmpty() && t != lastCue) player?.let { seen.add(it.currentPosition) }
+                    lastCue = t
+                    overlay.setText(t)
+                }
             })
             p.setMediaItem(buildItem())
             p.prepare()
@@ -156,8 +178,20 @@ class PlayerActivity : Activity() {
         }
     }
 
+    /** Mundur [back] baris subtitle. Status play/pause tidak diubah. Tanpa subtitle: mundur 5 detik per kali. */
+    private fun previousSubtitle(back: Int) {
+        val p = player ?: return
+        val t = p.currentPosition
+        val starts = if (fileStarts.isNotEmpty()) fileStarts else seen.toList()
+        if (starts.isEmpty()) { p.seekTo(max(0L, t - 5000L * back)); return }
+        var cur = 0
+        for (i in starts.indices) { if (starts[i] <= t) cur = i else break }
+        p.seekTo(starts[max(0, cur - back)])
+    }
+
     /** Pasang subtitle dari file, lanjut dari posisi sekarang. */
     private fun applySubtitle(file: File) {
+        fileStarts = try { SubtitleCues.starts(file.readText()) } catch (_: Exception) { emptyList() }
         chosen = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
             .setMimeType(if (file.name.endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
             .setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
@@ -209,10 +243,16 @@ class PlayerActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (overlay.popupOpen) overlay.closePopup(true) else super.onBackPressed()
+    }
+
     override fun onStop() { player?.pause(); super.onStop() }
 
     override fun onDestroy() {
         scope.cancel()
+        taps.cancel()
         picker?.dismiss()
         player?.release()
         super.onDestroy()
