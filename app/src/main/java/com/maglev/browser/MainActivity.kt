@@ -55,7 +55,7 @@ class MainActivity : Activity() {
     private var canBack = false
     private var curUrl = ""
     private var curTitle = ""
-    private val home = "https://z4.idlixku.com/"
+    private val home get() = prefs.getString("home", null) ?: "https://z4.idlixku.com/"
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private val fileRequest = 4711
     private var keepCallback = false
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
             addView(browser, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         menu = AssistantMenu(this, prefs, address,
-            { browser.loadTyped(home) }, { bookmarkMenu() }, { showFound() }, { openDownloads() }, { settings() })
+            { browser.loadTyped(home) }, { bookmarkMenu() }, { showFound() }, { openDownloads() }, { settings() }, { play() })
         setContentView(FrameLayout(this).apply {
             addView(column, FrameLayout.LayoutParams(-1, -1))
             addView(menu, FrameLayout.LayoutParams(-1, -1))
@@ -180,6 +180,26 @@ class MainActivity : Activity() {
                 } catch (_: Exception) {
                     // gagal dibaca: tombol tetap putih
                 }
+            }
+        }
+    }
+
+    /** Putar master yang paling baru ditemukan. */
+    private fun play() {
+        val item = browser.foundItems().lastOrNull { it.url in masterUrls } ?: return
+        val subs = (browser.foundItems() + browser.hiddenItems())
+            .filter { it.ext?.lowercase() in setOf("vtt", "srt") }.map { it.url }
+        uiScope.launch {
+            try {
+                val headers = hls.probe(item.url, headerCandidates(item)).headers
+                startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
+                    .putExtra("url", item.url)
+                    .putExtra("headers", HashMap(headers))
+                    .putStringArrayListExtra("subs", ArrayList(subs.distinct())))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(this@MainActivity, "Link tidak bisa dibuka, muat ulang halaman", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -466,11 +486,28 @@ class MainActivity : Activity() {
 
     /** Setelan: menu assistant. */
     private fun settings() {
-        val keys = arrayOf("ads", "mp4")
-        AlertDialog.Builder(this).setTitle("Setelan")
-            .setMultiChoiceItems(arrayOf("Blokir iklan", "Blokir video MP4"),
-                BooleanArray(2) { prefs.getBoolean(keys[it], true) }) { _, i, v -> prefs.edit().putBoolean(keys[i], v).apply() }
-            .setPositiveButton("Terapkan") { _, _ -> apply(); browser.reload() }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        for ((key, label) in listOf("ads" to "Blokir iklan", "mp4" to "Blokir video MP4")) {
+            col.addView(android.widget.CheckBox(this).apply {
+                text = label
+                isChecked = prefs.getBoolean(key, true)
+                setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
+            })
+        }
+        col.addView(TextView(this).apply { text = "Halaman Home (kosongkan = bawaan)"; setPadding(0, dp(12), 0, 0) })
+        val input = EditText(this).apply { setText(home); setSingleLine() }
+        col.addView(input)
+        // Isi kolom dengan halaman yang sedang dibuka.
+        col.addView(android.widget.Button(this).apply {
+            text = "Pakai halaman ini"
+            setOnClickListener { input.setText(curUrl) }
+        })
+        AlertDialog.Builder(this).setTitle("Setelan").setView(col)
+            .setPositiveButton("Terapkan") { _, _ ->
+                val t = input.text.toString().trim()
+                prefs.edit().apply { if (t.isEmpty()) remove("home") else putString("home", toUrl(t)) }.apply()
+                apply(); browser.reload()
+            }
             .setNeutralButton("Folder simpan") { _, _ -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 4712) }
             .setNegativeButton("Izin latar belakang") { _, _ -> allowBackground() }
             .show()

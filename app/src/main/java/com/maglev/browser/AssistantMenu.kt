@@ -20,7 +20,7 @@ class AssistantMenu(
     c: Context,
     private val prefs: SharedPreferences,
     private val address: EditText,
-    home: () -> Unit, bookmark: () -> Unit, scan: () -> Unit, download: () -> Unit, settings: () -> Unit,
+    home: () -> Unit, bookmark: () -> Unit, scan: () -> Unit, download: () -> Unit, settings: () -> Unit, play: () -> Unit,
 ) : FrameLayout(c) {
     private val d = resources.displayMetrics.density
     private fun dp(v: Int) = (v * d).toInt()
@@ -30,6 +30,7 @@ class AssistantMenu(
     private val homeItem = Item(c, 0, "Home", home)
     private val scanItem = Item(c, 2, "Scan", scan)
     private val downItem = Item(c, 3, "Download", download)
+    private val playItem = Item(c, 5, "playerku", play).apply { active = true; visibility = View.GONE }
     private var lastW = 0
     private var lastH = 0
     val isOpen get() = panel.visibility == View.VISIBLE
@@ -53,7 +54,7 @@ class AssistantMenu(
             leftMargin = dp(x - 42); topMargin = dp(y - 30)
         })
         put(homeItem, 62, 134); put(Item(c, 1, "Bookmark", bookmark), 150, 108); put(scanItem, 238, 134)
-        put(downItem, 102, 224); put(Item(c, 4, "Settings", settings), 198, 224)
+        put(downItem, 102, 236); put(Item(c, 4, "Settings", settings), 198, 236); put(playItem, 150, 172)
         addView(panel, LayoutParams(dp(300), dp(290)))
         addView(knob, LayoutParams(size, size))
         setOnClickListener { close() }
@@ -65,6 +66,7 @@ class AssistantMenu(
     fun setMaster(found: Boolean) {
         scanItem.active = found; scanItem.invalidate()
         knob.badge = found; knob.invalidate()
+        playItem.visibility = if (found) View.VISIBLE else View.GONE
     }
     fun setDownloads(n: Int) {
         downItem.label = if (n > 0) "Download $n" else "Download"; downItem.active = n > 0; downItem.invalidate()
@@ -198,6 +200,7 @@ class AssistantMenu(
                 1 -> { line(20, 3, 25, 15, 38, 16, 28, 25, 31, 38, 20, 31, 9, 38, 12, 25, 2, 16, 15, 15); s.close() }
                 2 -> { line(4, 13, 4, 4, 13, 4); line(27, 4, 36, 4, 36, 13); line(36, 27, 36, 36, 27, 36); line(13, 36, 4, 36, 4, 27); line(6, 20, 34, 20) }
                 3 -> { line(13, 12, 5, 12, 5, 37, 35, 37, 35, 12, 27, 12); line(20, 2, 20, 27); line(12, 20, 20, 28, 28, 20) }
+                5 -> { s.addCircle(20f, 20f, 18f, Path.Direction.CW); line(15, 11, 29, 20, 15, 29); s.close() }
                 else -> {
                     s.addCircle(20f, 20f, 13f, Path.Direction.CW); s.addCircle(20f, 20f, 4f, Path.Direction.CW)
                     for (i in 0 until 10) {
