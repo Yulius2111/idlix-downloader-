@@ -28,6 +28,7 @@ class FoundSheet(
     private val items: List<FoundItem>,
     private val hidden: List<FoundItem> = emptyList(),
     private val masters: Set<String> = emptySet(),
+    private val infos: Map<String, String> = emptyMap(),
     private val onPick: (FoundItem) -> Unit,
 ) {
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
@@ -169,7 +170,8 @@ class FoundSheet(
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
         row.addView(TextView(act).apply {
-            text = (if (hid) "👁 " else "") + label(item) + sizeText(item.size) + " · " + host
+            text = infos[item.url]?.let { "► $it" }
+                ?: ((if (hid) "👁 " else "") + label(item) + sizeText(item.size) + " · " + host)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(if (item.stream == "hls") 0xFF64B5F6.toInt() else Color.GRAY)
             setSingleLine()

@@ -232,15 +232,16 @@ class MainActivity : Activity() {
         val hidden = browser.hiddenItems()
         if (list.isEmpty() && hidden.isEmpty()) { Toast.makeText(this, "Belum ada file terdeteksi di halaman ini", Toast.LENGTH_SHORT).show(); return }
         val streams = list.filter { it.stream != null }
-        Toast.makeText(this, "Mencari master…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Membaca playlist…", Toast.LENGTH_SHORT).show()
         uiScope.launch {
-            // Master dikenali dari isi playlist (punya daftar kualitas), bukan dari nama berkasnya.
-            val masters = kotlinx.coroutines.coroutineScope {
+            // Jenis, resolusi, dan durasi dibaca dari isi playlist, bukan dari nama berkas.
+            val infos = kotlinx.coroutines.coroutineScope {
                 streams.filter { it.stream == "hls" }.take(12).map { item ->
                     async {
-                        kotlinx.coroutines.withTimeoutOrNull(6000) {
+                        kotlinx.coroutines.withTimeoutOrNull(12000) {
                             try {
-                                item.url.takeIf { hls.probe(item.url, headerCandidates(item)).variants.isNotEmpty() }
+                                val h = hls.probe(item.url, headerCandidates(item)).headers
+                                item.url to hls.describeStream(item.url, h)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
@@ -248,9 +249,10 @@ class MainActivity : Activity() {
                             }
                         }
                     }
-                }.mapNotNull { it.await() }.toSet()
+                }.mapNotNull { it.await() }.toMap()
             }
-            if (!isFinishing) FoundSheet(this@MainActivity, streams, emptyList(), masters) { pickFound(it) }.show()
+            val masters = infos.filterValues { it.master }.keys
+            if (!isFinishing) FoundSheet(this@MainActivity, streams, emptyList(), masters, infos.mapValues { it.value.text }) { pickFound(it) }.show()
         }
     }
 

@@ -37,7 +37,13 @@ import java.util.concurrent.atomic.AtomicLong
 /** Hasil pengecekan playlist: header yang berhasil dipakai + daftar kualitas (kosong = satu kualitas saja). */
 class Probe(val headers: Map<String, String>, val variants: List<Variant>, val profile: StreamProfile? = null)
 
-private class TrackInfo(val video: Boolean, val audio: Boolean, val seconds: Double)
+private class TrackInfo(
+    val video: Boolean, val audio: Boolean, val seconds: Double,
+    val width: Int = 0, val height: Int = 0, val channels: Int = 0,
+)
+
+/** Keterangan satu playlist untuk daftar 📁. */
+class StreamInfo(val master: Boolean, val text: String)
 
 internal class Plan(val video: MediaPlaylist, val audio: MediaPlaylist?)
 
@@ -205,11 +211,27 @@ class HlsDownloadManager private constructor(private val app: Context) {
             ParallelSegmentDownloader(client, headers, 2, 1).download(first, {}, {})
             val merged = File(dir, "cek.merged")
             Mp4Muxer.concat(first.map { it.file }, merged) {}
-            val mimes = Mp4Muxer.trackMimes(merged)
+            var w = 0
+            var h = 0
+            var ch = 0
+            val ex = android.media.MediaExtractor()
+            val mimes = try {
+                ex.setDataSource(merged.absolutePath)
+                (0 until ex.trackCount).mapNotNull { n ->
+                    val f = ex.getTrackFormat(n)
+                    if (f.containsKey("width")) w = f.getInteger("width")
+                    if (f.containsKey("height")) h = f.getInteger("height")
+                    if (f.containsKey("channel-count")) ch = f.getInteger("channel-count")
+                    f.getString("mime")
+                }
+            } finally {
+                ex.release()
+            }
             TrackInfo(
                 mimes.any { it.startsWith("video/") },
                 mimes.any { it.startsWith("audio/") },
                 pl.segments.sumOf { it.duration },
+                w, h, ch,
             )
         } catch (e: CancellationException) {
             throw e
@@ -217,6 +239,29 @@ class HlsDownloadManager private constructor(private val app: Context) {
             null
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    /** "config (z5) · MASTER 1280x720" atau "data (z6) · video 970x720 · 23 menit". */
+    suspend fun describeStream(url: String, headers: Map<String, String>): StreamInfo = withContext(Dispatchers.IO) {
+        val path = url.substringBefore('?')
+        val zone = Regex("/(z\\d+)/").find(path)?.groupValues?.get(1)
+        val name = path.substringAfterLast('/').substringBefore('-').substringBefore('.') +
+            (zone?.let { " ($it)" } ?: "")
+        val master = M3u8Parser.parse(client.fetchText(url, headers), url) as? MasterPlaylist
+        if (master != null) {
+            val v = master.variants.first()
+            StreamInfo(true, "$name · MASTER" + if (v.height > 0) " ${v.width}x${v.height}" else "")
+        } else {
+            val i = inspect(url, headers)
+            val kind = when {
+                i == null -> "tidak terbaca"
+                i.video && i.audio -> "video+audio ${i.width}x${i.height}"
+                i.video -> "video ${i.width}x${i.height}"
+                i.audio -> "audio ${i.channels}ch"
+                else -> "lainnya"
+            }
+            StreamInfo(false, "$name · $kind" + (i?.let { " · ${(it.seconds / 60).toInt()} menit" } ?: ""))
         }
     }
 
