@@ -92,9 +92,22 @@ class HlsDownloadManager private constructor(private val app: Context) {
         .build()
 
     init {
-        // Task tidak disimpan ke disk, jadi sisa folder sementara dari proses sebelumnya tidak terpakai lagi.
-        scope.launch { runCatching { root().listFiles()?.forEach { it.deleteRecursively() } } }
+        _items.value = Persist.load(app)
+        scope.launch {
+            var last = _items.value
+            while (true) {
+                delay(2000)
+                val cur = _items.value
+                if (cur !== last) { last = cur; saveNow() }
+            }
+        }
     }
+
+    fun saveNow() = Persist.save(app, _items.value)
+
+    fun pauseAll() = _items.value.filter { it.status == Status.QUEUED || it.status == Status.DOWNLOADING }.forEach { pause(it.id) }
+
+    fun resumeAll() = _items.value.filter { it.status == Status.PAUSED }.forEach { resume(it.id) }
 
     private fun root() = File(app.getExternalFilesDir("hls") ?: app.filesDir, "tmp").apply { mkdirs() }
 
@@ -383,7 +396,7 @@ class HlsDownloadManager private constructor(private val app: Context) {
                 }
                 runCatching { note(id, Mp4Muxer.describe(inputs)) }
                 val out = Mp4Muxer.muxToDownloads(app, inputs, item.name + if (item.audioOnly) ".m4a" else ".mp4", check, item.audioOnly)
-                out
+                moveToChosenFolder(app, out, item.name + if (item.audioOnly) ".m4a" else ".mp4")
             }
 
             val master = try {

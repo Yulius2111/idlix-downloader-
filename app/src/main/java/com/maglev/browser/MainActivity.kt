@@ -514,7 +514,18 @@ class MainActivity : Activity() {
             .setMultiChoiceItems(arrayOf("Blokir iklan", "Blokir video MP4"),
                 BooleanArray(2) { prefs.getBoolean(keys[it], true) }) { _, i, v -> prefs.edit().putBoolean(keys[i], v).apply() }
             .setPositiveButton("Terapkan") { _, _ -> apply(); browser.reload() }
+            .setNeutralButton("Folder simpan") { _, _ -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 4712) }
+            .setNegativeButton("Izin latar belakang") { _, _ -> allowBackground() }
             .show()
+    }
+
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun allowBackground() {
+        runCatching {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            if (pm.isIgnoringBatteryOptimizations(packageName)) Toast.makeText(this, "Sudah diizinkan", Toast.LENGTH_SHORT).show()
+            else startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
     }
 
     private fun finishChooser(uris: Array<Uri>?) {
@@ -562,6 +573,15 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 4712) {
+            val tree = data?.data
+            if (resultCode == RESULT_OK && tree != null) {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                prefs.edit().putString("tree", tree.toString()).apply()
+                Toast.makeText(this, "Folder simpan diganti", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (requestCode != fileRequest) { super.onActivityResult(requestCode, resultCode, data); return }
         val uris = ArrayList<Uri>()
         if (resultCode == RESULT_OK && data != null) {

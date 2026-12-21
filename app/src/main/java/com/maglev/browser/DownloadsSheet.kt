@@ -25,6 +25,7 @@ import com.maglev.hls.DownloadItem
 import com.maglev.hls.HlsDownloadManager
 import com.maglev.hls.StreamDiagnostics
 import com.maglev.hls.Status
+import com.maglev.hls.eta
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -79,10 +80,15 @@ class DownloadsSheet(
             })
             .setPositiveButton("Bersihkan", null)
             .setNegativeButton("Tutup", null)
+            .setNeutralButton("Jeda/Lanjut semua", null)
             .create()
         d.setOnShowListener {
             // Tombol Bersihkan tidak menutup dialog.
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { manager.clearFinished() }
+            d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                if (manager.items.value.any { it.status == Status.QUEUED || it.status == Status.DOWNLOADING }) manager.pauseAll()
+                else manager.resumeAll()
+            }
             // Tombol Fix (kiri bawah) juga tidak menutup dialog.
         }
         d.setOnDismissListener { collector?.cancel(); collector = null; rows.clear() }
@@ -162,6 +168,7 @@ class DownloadsSheet(
             Status.FAILED -> "Gagal: ${i.error ?: "error tidak diketahui"}"
             Status.CANCELED -> "Dibatalkan"
         }
+        if (i.status == Status.DOWNLOADING && i.eta().isNotEmpty()) r.status.append("\n" + i.eta())
         if (i.status == Status.DOWNLOADING || i.status == Status.PAUSED || i.status == Status.FAILED) {
             r.status.append("\n" + com.maglev.engine.browser.TokenClock.text())
         }
