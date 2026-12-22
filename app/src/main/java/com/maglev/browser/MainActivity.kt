@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private var chooserDialog: AlertDialog? = null
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var hls: HlsDownloadManager
+    private lateinit var inspector: Inspector
     private var downloadsSheet: DownloadsSheet? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -108,6 +109,11 @@ class MainActivity : Activity() {
             addView(menu, FrameLayout.LayoutParams(-1, -1))
         })
 
+        inspector = Inspector(this, prefs, browser, column)
+        menu.onDrag = { x, y -> inspector.hover(x, y) }
+        menu.onDrop = { inspector.drop() }
+        menu.onWebDev = { inspector.togglePanel() }
+        menu.post { menu.setScanner(inspector.enabled); inspector.sync() }
         hls = HlsDownloadManager.get(this)
         uiScope.launch {
             hls.items.collect { list ->
@@ -499,6 +505,11 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
             })
         }
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "Assistant: Scanner HTML (eksperimen)"
+            isChecked = inspector.enabled
+            setOnCheckedChangeListener { _, v -> inspector.enabled = v; menu.setScanner(v) }
+        })
         col.addView(TextView(this).apply { text = "Halaman Home (kosongkan = bawaan)"; setPadding(0, dp(12), 0, 0) })
         val input = EditText(this).apply { setText(home); setSingleLine() }
         col.addView(input)

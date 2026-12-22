@@ -81,7 +81,8 @@ class PlayerActivity : Activity() {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = PlayerView(this)
-        val root = FrameLayout(this).apply { addView(view) }
+        val ripple = RippleView(this)
+        val root = FrameLayout(this).apply { addView(view); addView(ripple, FrameLayout.LayoutParams(-1, -1)) }
         overlay = CaptionOverlay(this, WordHistory(this), { player?.pause() }, { player?.play() }).also { it.attach(root) }
         // video mengisi sampai area kamera/notch (tanpa garis hitam di kiri)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
@@ -105,7 +106,7 @@ class PlayerActivity : Activity() {
         setFill(settings.fill)
         settings.applyStyle()
         view.controllerHideOnTouch = false   // ketukan tidak menyembunyikan kontrol (kontrol hilang sendiri)
-        taps = TapGestures(this, { overlay.popupOpen },
+        taps = TapGestures(this, ripple, { overlay.popupOpen },
             { player?.let { p -> if (p.playWhenReady) p.pause() else p.play() } },
             { back -> previousSubtitle(back) }, swipe)
         taps.attach(view)
@@ -176,7 +177,6 @@ class PlayerActivity : Activity() {
     /** Cari subtitle English di Stremio, pasang otomatis, dan kasih tahu lewat toast. */
     private fun autoSubtitle() {
         if (title.isBlank()) { toast("Judul tidak terbaca. Ketuk Ganti subtitle untuk cari manual"); return }
-        toast("Mencari subtitle English…", false)
         scope.launch {
             val found = try {
                 withContext(Dispatchers.IO) { AutoSubtitle.find(cacheDir, title, season, episode, year) }
@@ -187,7 +187,6 @@ class PlayerActivity : Activity() {
                 toast("Subtitle tidak ketemu. Ketuk Ganti subtitle untuk cari manual")
             } else {
                 applySubtitle(found.file)
-                toast("Subtitle berhasil: ${found.info}")
             }
         }
     }
@@ -228,7 +227,7 @@ class PlayerActivity : Activity() {
         val prefs = getSharedPreferences("shell", MODE_PRIVATE)
         val pk = SubtitlePicker(this, prefs, { SubtitlePicker.Guess(title, season, episode, year) }, { pickLocal() }) { uri ->
             picker?.dismiss()
-            uri.path?.let { applySubtitle(File(it)); toast("Subtitle dipasang", false) }
+            uri.path?.let { applySubtitle(File(it)) }
         }
         pk.compact = true
         picker = pk.build().also {
@@ -262,7 +261,7 @@ class PlayerActivity : Activity() {
                 } catch (_: Exception) { null }
             }
             if (f == null) toast("File subtitle tidak bisa dibaca") else {
-                picker?.dismiss(); applySubtitle(f); toast("Subtitle dipasang", false)
+                picker?.dismiss(); applySubtitle(f)
             }
         }
     }

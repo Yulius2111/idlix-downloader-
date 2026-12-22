@@ -35,10 +35,13 @@ object AutoSubtitle {
                 JSONObject(String(http("$BASE/subtitles/$type/$vid.json"))).optJSONArray("subtitles")
             } catch (_: IOException) { null } ?: continue
             var tries = 0
-            for (k in 0 until arr.length()) {
-                val o = arr.getJSONObject(k)
-                val lang = o.optString("lang").lowercase()
-                if (lang != "eng" && lang != "en") continue
+            val english = (0 until arr.length()).map { arr.getJSONObject(it) }
+                .filter { it.optString("lang").lowercase().let { l -> l == "eng" || l == "en" } }
+                .sortedBy {
+                    val e = it.optString("SubEncoding").uppercase().replace("-", "")
+                    if (e == "UTF8") 0 else if ("ASCII" in e) 1 else 2
+                }
+            for (o in english) {
                 if (++tries > 4) break
                 val enc = o.optString("SubEncoding").ifBlank { null }
                 val file = try { download(cacheDir, o.optString("url"), enc) } catch (_: IOException) { null } ?: continue

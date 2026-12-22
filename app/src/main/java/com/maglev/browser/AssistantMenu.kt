@@ -33,6 +33,16 @@ class AssistantMenu(
     private val settingsItem = Item(c, 4, "Settings", settings)
     private val playItem = Item(c, 5, "playerku", play).apply { active = true; visibility = View.GONE }
     private var lastW = 0
+    /** Scanner HTML: posisi tombol saat digeser (koordinat layar) dan saat dilepas. */
+    var onDrag: ((Float, Float) -> Unit)? = null
+    var onDrop: (() -> Unit)? = null
+    var onWebDev: (() -> Unit)? = null
+    private val devItem = Item(c, 6, "WebDev") { onWebDev?.invoke() }
+    private val panelH get() = if (devItem.visibility == View.VISIBLE) 370 else 290
+    fun setScanner(on: Boolean) {
+        devItem.visibility = if (on) View.VISIBLE else View.GONE
+        panel.layoutParams = panel.layoutParams.also { it.height = dp(panelH) }
+    }
     private var lastH = 0
     val isOpen get() = panel.visibility == View.VISIBLE
     private val idle = Runnable { knob.animate().alpha(.5f).setDuration(600).start() }
@@ -56,6 +66,7 @@ class AssistantMenu(
         })
         put(homeItem, 62, 134); put(Item(c, 1, "Bookmark", bookmark), 150, 108); put(scanItem, 238, 134)
         put(downItem, 102, 224); put(settingsItem, 198, 224); put(playItem, 244, 224)
+        put(devItem, 150, 310); devItem.visibility = View.GONE
         addView(panel, LayoutParams(dp(300), dp(290)))
         addView(knob, LayoutParams(size, size))
         setOnClickListener { close() }
@@ -106,9 +117,9 @@ class AssistantMenu(
     }
 
     fun open() {
-        val s = min(1f, min((width - dp(16)) / dp(300).toFloat(), (height - dp(16)) / dp(290).toFloat()))
+        val s = min(1f, min((width - dp(16)) / dp(300).toFloat(), (height - dp(16)) / dp(panelH).toFloat()))
         panel.x = (width - dp(300)) / 2f
-        panel.y = (knob.y + size / 2 - dp(145)).coerceIn(dp(8).toFloat(), max(dp(8), height - dp(298)).toFloat())
+        panel.y = (knob.y + size / 2 - dp(145)).coerceIn(dp(8).toFloat(), max(dp(8), height - dp(panelH + 8)).toFloat())
         panel.visibility = View.VISIBLE
         panel.alpha = 0f; panel.scaleX = s * .85f; panel.scaleY = s * .85f
         panel.animate().alpha(1f).scaleX(s).scaleY(s).setDuration(200).start()
@@ -127,6 +138,9 @@ class AssistantMenu(
         background = null
         knob.removeCallbacks(idle); knob.postDelayed(idle, 3000)
     }
+
+    private fun leftOnScreen() = IntArray(2).also { getLocationOnScreen(it) }[0]
+    private fun topOnScreen() = IntArray(2).also { getLocationOnScreen(it) }[1]
 
     private inner class Knob(c: Context) : View(c) {
         var badge = false
@@ -167,6 +181,7 @@ class AssistantMenu(
                     if (moved) {
                         x = e.rawX + dx
                         y = (e.rawY + dy).coerceIn(0f, (this@AssistantMenu.height - size).toFloat())
+                        onDrag?.invoke(e.rawX + dx + size / 2f + leftOnScreen(), e.rawY + dy + size / 2f + topOnScreen())
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -178,6 +193,7 @@ class AssistantMenu(
                             .putBoolean("fabTuck", x < -size / 5 || x > w - size * 4 / 5)
                             .putFloat("fabY", y / max(1, this@AssistantMenu.height - size)).apply()
                         place(true)
+                        onDrop?.invoke()
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) open()
                     postDelayed(idle, 3000)
                 }
@@ -212,6 +228,7 @@ class AssistantMenu(
                 2 -> { line(4, 13, 4, 4, 13, 4); line(27, 4, 36, 4, 36, 13); line(36, 27, 36, 36, 27, 36); line(13, 36, 4, 36, 4, 27); line(6, 20, 34, 20) }
                 3 -> { line(13, 12, 5, 12, 5, 37, 35, 37, 35, 12, 27, 12); line(20, 2, 20, 27); line(12, 20, 20, 28, 28, 20) }
                 5 -> { s.addCircle(20f, 20f, 18f, Path.Direction.CW); line(15, 11, 29, 20, 15, 29); s.close() }
+                6 -> { line(12, 10, 3, 20, 12, 30); line(28, 10, 37, 20, 28, 30); line(23, 7, 17, 33) }
                 else -> {
                     s.addCircle(20f, 20f, 13f, Path.Direction.CW); s.addCircle(20f, 20f, 4f, Path.Direction.CW)
                     for (i in 0 until 10) {

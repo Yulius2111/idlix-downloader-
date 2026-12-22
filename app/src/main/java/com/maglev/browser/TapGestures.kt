@@ -1,12 +1,50 @@
 package com.maglev.browser
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.view.animation.DecelerateInterpolator
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
+
+/** Riak lingkaran di titik sentuh: membesar dan memudar 300 ms. Tidak menangkap sentuhan. */
+class RippleView(ctx: Context) : View(ctx) {
+    private class R(val x: Float, val y: Float, var p: Float = 0f)
+    private val list = ArrayList<R>()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val maxR = 100 * ctx.resources.displayMetrics.density
+
+    init { isClickable = false; isFocusable = false }
+
+    fun add(x: Float, y: Float) {
+        val r = R(x, y)
+        list.add(r)
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 300; interpolator = DecelerateInterpolator()
+            addUpdateListener { r.p = it.animatedValue as Float; invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: Animator) { list.remove(r); invalidate() }
+            })
+            start()
+        }
+    }
+
+    override fun onDraw(c: Canvas) {
+        for (r in list.toList()) {
+            paint.color = Color.argb((0.45f * (1f - r.p) * 255).toInt(), 255, 255, 255)
+            c.drawCircle(r.x, r.y, maxR * r.p, paint)
+        }
+    }
+}
 
 /**
  * Hitung ketukan beruntun (disalin dari KataKlik, debounce 300 ms):
@@ -16,6 +54,7 @@ import kotlin.math.abs
  */
 class TapGestures(
     act: Activity,
+    private val ripple: RippleView,
     private val blocked: () -> Boolean,
     private val onSingle: () -> Unit,
     private val onMulti: (Int) -> Unit,
@@ -51,7 +90,7 @@ class TapGestures(
                     if (one && swiping) swipe.move(dy / (v.height * 0.8f))
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (tap && !moved() && e.eventTime - downT <= 400L && !blocked()) register()
+                    if (tap && !moved() && e.eventTime - downT <= 400L && !blocked()) register(downX, downY)
                     tap = false
                     swipe.end()
                 }
@@ -60,7 +99,8 @@ class TapGestures(
         }
     }
 
-    private fun register() {
+    private fun register(x: Float, y: Float) {
+        ripple.add(x, y)
         count++
         h.removeCallbacks(fire)
         h.postDelayed(fire, 300)
