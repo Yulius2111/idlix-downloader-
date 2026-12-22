@@ -383,8 +383,19 @@ class MainActivity : Activity() {
                 val r = RadioButton(this).apply { id = View.generateViewId(); text = label; setTextColor(Color.WHITE) }
                 radios += r; options += v; group.addView(r)
             }
-            add("Tertinggi (otomatis)", null)
-            probe.variants.forEach { add(it.label, it) }
+            // urutan sudah dari yang tertinggi, jadi pilihan pertama = tertinggi
+            probe.variants.forEachIndexed { i, v ->
+                val label = if (v.height > 0) "${v.height}p" else "Kualitas ${i + 1}"
+                add(label, v)
+                val button = radios.last()
+                uiScope.launch {
+                    val b = kotlinx.coroutines.withTimeoutOrNull(20_000) { hls.estimateSize(v, probe.headers) } ?: 0L
+                    if (b <= 0) return@launch
+                    val size = if (b >= 1L shl 30) String.format(java.util.Locale("id"), "%.1f GB", b / 1073741824.0)
+                    else "${maxOf(1L, b shr 20)} MB"
+                    button.text = "$label · ±$size"
+                }
+            }
             group.check(radios[0].id)
             col.addView(group)
         }

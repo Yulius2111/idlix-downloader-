@@ -146,6 +146,36 @@ class HlsDownloadManager private constructor(private val app: Context) {
      * Membuka playlist dengan tiap kandidat header (User-Agent berbeda) sampai ada yang diterima server.
      * Melempar error terakhir kalau semuanya ditolak.
      */
+    /** Perkiraan ukuran (byte) dari contoh 5 potongan; kalau gagal dari bandwidth. 0 = tidak diketahui. */
+    suspend fun estimateSize(v: Variant, headers: Map<String, String>): Long = withContext(Dispatchers.IO) {
+        suspend fun media(u: String) = runCatching {
+            M3u8Parser.parse(client.fetchText(u, headers), u) as MediaPlaylist
+        }.getOrNull()
+        suspend fun sampled(pl: MediaPlaylist): Long {
+            val n = pl.segments.size
+            var bytes = 0L
+            var secs = 0.0
+            for (i in (0 until 5).map { (n - 1) * (it * 2 + 1) / 10 }.distinct()) {
+                if (n == 0) break
+                val s = pl.segments[i]
+                val size = runCatching {
+                    val req = buildRequest(s.url, headers).newBuilder().header("Range", "bytes=0-0").build()
+                    client.newCall(req).await().use { r ->
+                        if (!r.isSuccessful) 0L
+                        else r.header("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: r.body?.contentLength() ?: 0L
+                    }
+                }.getOrDefault(0L)
+                if (size > 1) { bytes += size; secs += s.duration }
+            }
+            return if (secs > 0) (bytes / secs * pl.segments.sumOf { it.duration }).toLong() else 0L
+        }
+        val video = media(v.url) ?: return@withContext 0L
+        val main = sampled(video)
+        if (main == 0L) return@withContext (v.bandwidth * video.segments.sumOf { it.duration } / 8).toLong()
+        // BANDWIDTH sudah mencakup audio; contoh potongan belum, jadi audio dihitung sendiri
+        main + (v.audioUrl?.let { media(it) }?.let { sampled(it) } ?: 0L)
+    }
+
     suspend fun probe(url: String, candidates: List<Map<String, String>>): Probe {
         var last: Exception? = null
         for (h in candidates) {
