@@ -19,18 +19,19 @@ class PlayerSettings(
     private val overlay: CaptionOverlay,
     private val onFill: (Boolean) -> Unit,
     private val onSubtitle: () -> Unit,
+    private val onOpen: (Boolean) -> Unit,
 ) {
     private val p = act.getSharedPreferences("player", Context.MODE_PRIVATE)
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
     val fill get() = p.getBoolean("fill", true)
 
     fun applyStyle() = overlay.style(
-        p.getInt("size", 20), p.getInt("outline", 2),
+        p.getInt("size", 20), 0,
         if (p.getBoolean("bgOn", true)) p.getInt("bg", 50) else 0, p.getInt("bottom", 24)
     )
 
     fun button() = TextView(act).apply {
-        text = "⋮"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        text = "⋮"; alpha = 0.4f; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
         setOnClickListener { show() }
     }
@@ -68,7 +69,6 @@ class PlayerSettings(
             })
         }
         slider("Ukuran", "size", 20, 12, 40, "")
-        slider("Tebal garis tepi", "outline", 2, 0, 6, "")
         col.addView(Switch(act).apply {
             text = "Latar hitam"; isChecked = p.getBoolean("bgOn", true)
             setOnCheckedChangeListener { _, on -> p.edit().putBoolean("bgOn", on).apply(); applyStyle() }
@@ -78,14 +78,19 @@ class PlayerSettings(
         slider("Posisi dari bawah", "bottom", 24, 0, 220, "")
 
         dialog = AlertDialog.Builder(act, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Pengaturan").setView(ScrollView(act).apply { addView(col) }).create()
-        dialog.setOnDismissListener { overlay.preview(false) }
+            .setTitle("Pengaturan").setView(ScrollView(act).apply { addView(col) })
+            .setNegativeButton("Tutup", null).create()
+        dialog.setOnDismissListener { overlay.preview(false); onOpen(false) }
+        dialog.setCanceledOnTouchOutside(false)
+        onOpen(true)
         overlay.preview(true)
         dialog.show()
         // menu di kanan, video tidak digelapkan supaya subtitle kelihatan langsung
         dialog.window?.apply {
-            setGravity(Gravity.END)
-            setLayout(dp(300), WindowManager.LayoutParams.MATCH_PARENT)
+            setGravity(Gravity.TOP or Gravity.END)
+            // sisakan bagian bawah untuk seek bar, dan biarkan bisa disentuh
+            setLayout(dp(300), act.window.decorView.height - dp(100))
+            addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
     }

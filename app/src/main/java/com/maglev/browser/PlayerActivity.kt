@@ -43,6 +43,7 @@ class PlayerActivity : Activity() {
     private var fileStarts: List<Long> = emptyList()   // awal tiap baris dari file subtitle terpasang
     private val seen = TreeSet<Long>()                 // awal baris yang pernah tampil (cadangan)
     private var lastCue = ""
+    private var jumped = false                          // baris pertama setelah seek bisa dari tengah kalimat
 
     private var url = ""
     private var title = ""
@@ -80,14 +81,15 @@ class PlayerActivity : Activity() {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = PlayerView(this)
-        val ripple = RippleView(this)
-        val root = FrameLayout(this).apply { addView(view); addView(ripple, FrameLayout.LayoutParams(-1, -1)) }
+        val root = FrameLayout(this).apply { addView(view) }
         overlay = CaptionOverlay(this, WordHistory(this), { player?.pause() }, { player?.play() }).also { it.attach(root) }
         // video mengisi sampai area kamera/notch (tanpa garis hitam di kiri)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        settings = PlayerSettings(this, overlay, { setFill(it) }, { changeSubtitle() })
+        settings = PlayerSettings(this, overlay, { setFill(it) }, { changeSubtitle() }) { open ->
+            if (open) view.showController() else view.hideController()
+        }
         val menuBtn = settings.button()
         root.addView(menuBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
             topMargin = dp(16); rightMargin = dp(24)
@@ -98,17 +100,20 @@ class PlayerActivity : Activity() {
         immersive()
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = View.GONE
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
-            menuBtn.visibility = v
             overlay.setControls(v == View.VISIBLE)
         })
         setFill(settings.fill)
         settings.applyStyle()
         view.controllerHideOnTouch = false   // ketukan tidak menyembunyikan kontrol (kontrol hilang sendiri)
-        taps = TapGestures(this, ripple, { overlay.popupOpen },
+        taps = TapGestures(this, { overlay.popupOpen },
             { player?.let { p -> if (p.playWhenReady) p.pause() else p.play() } },
             { back -> previousSubtitle(back) }, swipe)
         taps.attach(view)
-        view.showController()
+        view.controllerAutoShow = false
+        view.controllerShowTimeoutMs = 0
+        view.setShowRewindButton(false); view.setShowFastForwardButton(false)
+        view.setShowPreviousButton(false); view.setShowNextButton(false)
+        view.hideController()
 
         url = intent.getStringExtra("url") ?: return finish()
         title = intent.getStringExtra("title").orEmpty()
@@ -142,10 +147,18 @@ class PlayerActivity : Activity() {
                     toast("Gagal memutar: ${error.errorCodeName}")
                 }
 
+                override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, reason: Int) {
+                    jumped = true; lastCue = ""
+                }
+
                 override fun onCues(cueGroup: CueGroup) {
                     val t = cueGroup.cues.mapNotNull { it.text?.toString() }.distinct().joinToString("\n")
                         .replace(Regex("<[^>]*>|\\{[^}]*\\}"), "").trim()
-                    if (t.isNotEmpty() && t != lastCue) player?.let { seen.add(it.currentPosition) }
+                    if (t.isNotEmpty() && t != lastCue) {
+                        val at = cueGroup.presentationTimeUs / 1000
+                        if (!jumped && at >= 0) seen.add(at)
+                        jumped = false
+                    }
                     lastCue = t
                     overlay.setText(t)
                 }
@@ -183,19 +196,25 @@ class PlayerActivity : Activity() {
     private fun previousSubtitle(back: Int) {
         val p = player ?: return
         val t = p.currentPosition
-        val starts = if (fileStarts.isNotEmpty()) fileStarts else seen.toList()
+        // daftar dari file hanya dipakai kalau file itu memang yang sedang tampil
+        val fileActive = p.currentTracks.groups.any { g ->
+            g.type == C.TRACK_TYPE_TEXT && g.isSelected && g.getTrackFormat(0).id?.contains("chosen") == true
+        }
+        val starts = if (fileActive && fileStarts.isNotEmpty()) fileStarts else seen.toList()
         if (starts.isEmpty()) { p.seekTo(max(0L, t - 5000L * back)); return }
         var cur = 0
         for (i in starts.indices) { if (starts[i] <= t) cur = i else break }
-        p.seekTo(starts[max(0, cur - back)])
+        val to = starts[max(0, cur - back)]
+        p.seekTo(to)
     }
 
     /** Pasang subtitle dari file, lanjut dari posisi sekarang. */
     private fun applySubtitle(file: File) {
+        seen.clear()
         fileStarts = try { SubtitleCues.starts(file.readText()) } catch (_: Exception) { emptyList() }
         chosen = MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
             .setMimeType(if (file.name.endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
-            .setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+            .setId("chosen").setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
         val p = player ?: return
         val pos = p.currentPosition
         val playing = p.playWhenReady
@@ -211,7 +230,11 @@ class PlayerActivity : Activity() {
             picker?.dismiss()
             uri.path?.let { applySubtitle(File(it)); toast("Subtitle dipasang", false) }
         }
-        picker = pk.build().also { it.show() }
+        pk.compact = true
+        picker = pk.build().also {
+            it.show()
+            it.window?.apply { setGravity(Gravity.TOP); setLayout(dp(440), WindowManager.LayoutParams.WRAP_CONTENT) }
+        }
     }
 
     @Suppress("DEPRECATION")

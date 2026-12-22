@@ -54,15 +54,18 @@ class SubtitlePicker(
     private fun osKey() = prefs.getString("os_key", "")?.trim().orEmpty()
     private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
 
+    /** Mode player: tanpa judul dan tab "Dari HP", input kecil satu baris. */
+    var compact = false
+
     fun build(): AlertDialog {
         val g = guess()
-        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(8)) }
+        val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(if (compact) 4 else 12), dp(12), dp(if (compact) 4 else 8)) }
         val tabs = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val body = FrameLayout(activity)
         val names = arrayOf("Dari HP", "Stremio", "OpenSubtitles")
         val tabViews = names.map { n ->
             TextView(activity).apply {
-                text = n; gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10))
+                text = n; gravity = Gravity.CENTER; setPadding(0, dp(if (compact) 6 else 10), 0, dp(if (compact) 6 else 10))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             }
         }
@@ -73,12 +76,12 @@ class SubtitlePicker(
             pages[i].second()
         }
         tabViews.forEachIndexed { i, t ->
-            tabs.addView(t, LinearLayout.LayoutParams(0, -2, 1f)); t.setOnClickListener { select(i) }
+            if (!compact || i > 0) tabs.addView(t, LinearLayout.LayoutParams(0, -2, 1f)); t.setOnClickListener { select(i) }
         }
         root.addView(tabs, -1, -2)
-        root.addView(body, LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * 0.55).toInt()))
-        dialog = AlertDialog.Builder(activity).setTitle("Pilih subtitle").setView(root).create()
-        select(0)
+        root.addView(body, LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * (if (compact) 0.7 else 0.55)).toInt()))
+        dialog = AlertDialog.Builder(activity).setTitle(if (compact) null else "Pilih subtitle").setView(root).create()
+        select(if (compact) 1 else 0)
         return dialog
     }
 
@@ -106,12 +109,28 @@ class SubtitlePicker(
         val ep = num("Episode", g.episode)
         val go = Button(activity).apply { text = "Cari" }
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        if (compact) {
+            listOf<TextView>(q, se, ep, go).forEach {
+                it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); it.setTextColor(Color.WHITE)
+                it.minHeight = 0; it.minimumHeight = 0; it.minWidth = 0; it.minimumWidth = 0
+                it.setPadding(dp(8), 0, dp(8), 0)
+                it.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(if (it === go) 0xFF0277BD.toInt() else 0xFF333333.toInt()); cornerRadius = dp(6).toFloat()
+                }
+            }
+            se.hint = "S"; ep.hint = "E"
+            row.addView(q, LinearLayout.LayoutParams(0, dp(34), 4f))
+            listOf<TextView>(se, ep, go).forEach {
+                row.addView(it, LinearLayout.LayoutParams(0, dp(34), 1f).apply { leftMargin = dp(6) })
+            }
+        } else {
         row.addView(se, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(ep, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(go, LinearLayout.LayoutParams(0, -2, 1f))
+        }
         val status = TextView(activity).apply { setTextColor(Color.GRAY); setPadding(0, dp(6), 0, dp(6)) }
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        page.addView(q, -1, -2)
+        if (!compact) page.addView(q, -1, -2)
         page.addView(row, -1, -2)
         page.addView(status, -1, -2)
         page.addView(ScrollView(activity).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -122,7 +141,7 @@ class SubtitlePicker(
             for (s in subs) list.addView(TextView(activity).apply {
                 text = s.label; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setPadding(dp(8), dp(12), dp(8), dp(12))
-                setOnClickListener { download(s, status) }
+                setOnClickListener { status.visibility = android.view.View.VISIBLE; download(s, status) }
             })
         }
         fun search() {
@@ -131,6 +150,7 @@ class SubtitlePicker(
             if (!stremio && osKey().isEmpty()) { status.text = "Ketuk \"Akun OpenSubtitles\" di atas untuk memasukkan API key."; return }
             val s = se.text.toString().toIntOrNull()
             val e = ep.text.toString().toIntOrNull()
+            status.visibility = android.view.View.VISIBLE
             status.text = "Mencari (English)…"; list.removeAllViews()
             Thread {
                 try {
@@ -138,6 +158,7 @@ class SubtitlePicker(
                     ui {
                         status.text = if (subs.isEmpty()) "Tidak ketemu. Coba ubah judul (mungkin salah) lalu Cari lagi."
                         else (if (info.isNotEmpty()) "$info\n" else "") + "${subs.size} subtitle English, ketuk untuk memilih"
+                        if (compact && subs.isNotEmpty()) status.visibility = android.view.View.GONE
                         fillResults(subs)
                     }
                 } catch (t: Throwable) {
