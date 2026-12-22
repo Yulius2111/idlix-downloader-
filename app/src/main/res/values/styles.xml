@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Kw" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#64B5F6</item>
+        <item name="android:alertDialogTheme">@style/KwDialog</item>
+    </style>
+    <style name="Kw.Player">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <style name="KwDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#64B5F6</item>
+        <item name="android:windowBackground">@drawable/kw_dialog</item>
+    </style>
+</resources>

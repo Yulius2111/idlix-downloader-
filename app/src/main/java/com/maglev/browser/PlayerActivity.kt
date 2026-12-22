@@ -16,6 +16,10 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.DefaultLoadControl
+import com.maglev.hls.Variant
 import androidx.media3.common.Player
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
@@ -37,6 +41,29 @@ import kotlin.math.max
 class PlayerActivity : Activity() {
     private val scope = MainScope()
     private var player: ExoPlayer? = null
+    private var variants: List<Variant> = emptyList()
+    private var quality = 0   // 0 = belum dipilih
+
+    private fun heights() = variants.map { it.height }.filter { it > 0 }.distinct()
+
+    private fun playingHeight(): Int {
+        val f = player?.videoFormat ?: return 0
+        return variants.firstOrNull { it.bandwidth == f.peakBitrate.toLong() }?.height ?: f.height
+    }
+
+    private fun setQuality(h: Int) {
+        val p = player ?: return
+        val b = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        val rates = variants.filter { it.height == h }.map { it.bandwidth }
+        if (h > 0) p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.forEach { g ->
+            (0 until g.length).firstOrNull {
+                val f = g.getTrackFormat(it)
+                f.height == h || f.peakBitrate.toLong() in rates
+            }?.let { b.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, it)) }
+        }
+        p.trackSelectionParameters = b.build()
+        quality = h
+    }
     private lateinit var view: PlayerView
     private lateinit var overlay: CaptionOverlay
     private lateinit var taps: TapGestures
@@ -88,7 +115,8 @@ class PlayerActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        settings = PlayerSettings(this, overlay, { setFill(it) }, { changeSubtitle() }) { open ->
+        settings = PlayerSettings(this, overlay, { setFill(it) }, { changeSubtitle() },
+            { Triple(heights(), quality, playingHeight()) }, { setQuality(it) }) { open ->
             if (open) view.showController() else view.hideController()
         }
         val menuBtn = settings.button()
@@ -134,9 +162,12 @@ class PlayerActivity : Activity() {
         }
         val hls = HlsDownloadManager.get(this)
         scope.launch {
-            hls.preparePlayback(url, headers)
+            variants = hls.preparePlayback(url, headers)
+            launch { while (isActive) { hls.tokens.tick(url); delay(30_000) } }   // juga saat pause
             val http = OkHttpDataSource.Factory(hls.client).setDefaultRequestProperties(headers)
             val p = ExoPlayer.Builder(this@PlayerActivity)
+                // cadangan 2 menit supaya pergantian token tidak terasa
+                .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1500, 3000).build())
                 .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this@PlayerActivity, http))).build()
             player = p
             view.player = p
@@ -150,6 +181,13 @@ class PlayerActivity : Activity() {
 
                 override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, reason: Int) {
                     jumped = true; lastCue = ""
+                }
+
+                // default 720p; kalau tidak ada, yang terdekat
+                override fun onTracksChanged(tracks: Tracks) {
+                    val h = if (quality > 0) quality else heights().minByOrNull { kotlin.math.abs(it - 720) } ?: return
+                    val locked = tracks.groups.any { it.mediaTrackGroup in p.trackSelectionParameters.overrides }
+                    if (!locked && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) setQuality(h)
                 }
 
                 override fun onCues(cueGroup: CueGroup) {

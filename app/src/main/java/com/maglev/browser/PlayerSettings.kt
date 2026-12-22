@@ -19,10 +19,13 @@ class PlayerSettings(
     private val overlay: CaptionOverlay,
     private val onFill: (Boolean) -> Unit,
     private val onSubtitle: () -> Unit,
+    private val qualities: () -> Triple<List<Int>, Int, Int>,   // daftar, pilihan, yang sedang tampil
+    private val onQuality: (Int) -> Unit,
     private val onOpen: (Boolean) -> Unit,
 ) {
     private val p = act.getSharedPreferences("player", Context.MODE_PRIVATE)
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
+    private val GOLD = 0xFFFFC107.toInt()
     val fill get() = p.getBoolean("fill", true)
 
     fun applyStyle() = overlay.style(
@@ -39,6 +42,29 @@ class PlayerSettings(
     private fun show() {
         val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
         lateinit var dialog: AlertDialog
+
+        val (list, chosen, playing) = qualities()
+        if (list.isNotEmpty()) {
+            val row = LinearLayout(act)
+            val buttons = ArrayList<Pair<Int, TextView>>()
+            fun paint(sel: Int) = buttons.forEach { (h, b) ->
+                val on = h == sel
+                b.setTextColor(if (on) Color.BLACK else Color.WHITE)
+                (b.background as GradientDrawable).setColor(if (on) GOLD else 0xFF333333.toInt())
+            }
+            list.forEach { h ->
+                val b = TextView(act).apply {
+                    text = "${h}p"; gravity = Gravity.CENTER; textSize = 13f
+                    setPadding(0, dp(8), 0, dp(8))
+                    background = GradientDrawable().apply { cornerRadius = dp(6).toFloat() }
+                    setOnClickListener { onQuality(h); paint(h) }
+                }
+                buttons += h to b
+                row.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+            }
+            paint(if (chosen > 0) chosen else playing)
+            col.addView(row)
+        }
 
         val group = RadioGroup(act).apply { orientation = RadioGroup.HORIZONTAL }
         val fit = RadioButton(act).apply { text = "Fit"; id = View.generateViewId() }
@@ -77,7 +103,7 @@ class PlayerSettings(
         slider("Kepekatan latar", "bg", 50, 0, 100, " %")
         slider("Posisi dari bawah", "bottom", 24, 0, 220, "")
 
-        dialog = AlertDialog.Builder(act, android.R.style.Theme_Material_Dialog_Alert)
+        dialog = AlertDialog.Builder(act)
             .setTitle("Pengaturan").setView(ScrollView(act).apply { addView(col) })
             .setNegativeButton("Tutup", null).create()
         dialog.setOnDismissListener { overlay.preview(false); onOpen(false) }

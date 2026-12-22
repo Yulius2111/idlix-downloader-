@@ -56,6 +56,9 @@ class DownloadsSheet(
     private val rows = HashMap<String, Row>()
     private lateinit var col: LinearLayout
     private lateinit var empty: TextView
+    private var doneTab = false
+    private lateinit var activeBtn: TextView
+    private lateinit var doneBtn: TextView
     private var dialog: AlertDialog? = null
     private var collector: Job? = null
     private var analystJob: Job? = null
@@ -65,17 +68,30 @@ class DownloadsSheet(
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
 
     fun show() {
-        col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(4)) }
         empty = TextView(act).apply {
             text = "Belum ada unduhan.\nBuka video, lalu tekan 📁 di kanan bawah dan pilih m3u8."
             setTextColor(Color.GRAY)
             setPadding(dp(12), dp(16), dp(12), dp(16))
         }
         col.addView(empty)
+        fun tabButton(done: Boolean) = TextView(act).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(0, dp(10), 0, dp(10))
+            setOnClickListener { doneTab = done; render(manager.items.value) }
+        }
+        activeBtn = tabButton(false)
+        doneBtn = tabButton(true)
+        val tabs = LinearLayout(act).apply {
+            addView(activeBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(doneBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        }
         val d = AlertDialog.Builder(act)
             .setTitle("Unduhan")
             .setView(LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
+                addView(tabs, -1, -2)
                 addView(ScrollView(act).apply { addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
             })
             .setPositiveButton("Bersihkan", null)
@@ -94,10 +110,19 @@ class DownloadsSheet(
         d.setOnDismissListener { collector?.cancel(); collector = null; rows.clear() }
         dialog = d
         d.show()
+        d.window?.setLayout(-1, (act.resources.displayMetrics.heightPixels * 0.85).toInt())
         collector = scope.launch { manager.items.collect { render(it) } }
     }
 
-    private fun render(list: List<DownloadItem>) {
+    private fun render(all: List<DownloadItem>) {
+        val done = all.count { it.status == Status.DONE }
+        activeBtn.text = "Berjalan (${all.size - done})"
+        doneBtn.text = "Selesai ($done)"
+        activeBtn.setTextColor(if (doneTab) Color.GRAY else 0xFF64B5F6.toInt())
+        doneBtn.setTextColor(if (doneTab) 0xFF64B5F6.toInt() else Color.GRAY)
+        empty.text = if (doneTab) "Belum ada unduhan yang selesai."
+        else "Tidak ada unduhan berjalan.\nBuka video, lalu pilih m3u8 untuk mengunduh."
+        val list = all.filter { (it.status == Status.DONE) == doneTab }
         val ids = list.map { it.id }.toSet()
         for (gone in rows.keys.filter { it !in ids }) rows.remove(gone)?.let { col.removeView(it.root) }
         for (item in list) {
@@ -110,12 +135,15 @@ class DownloadsSheet(
     private fun newRow(): Row {
         val root = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = card(0xFF23272E.toInt(), 14)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         }
         val title = TextView(act).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTextColor(Color.WHITE)
-            setSingleLine()
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -124,28 +152,34 @@ class DownloadsSheet(
         val status = TextView(act).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(Color.GRAY)
+            setPadding(0, dp(4), 0, dp(10))
         }
         fun button() = TextView(act).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTextColor(0xFF64B5F6.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFF90CAF9.toInt())
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            background = card(0xFF2F3742.toInt(), 18)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4); marginEnd = dp(4) }
         }
         val primary = button()
         val secondary = button()
         val tertiary = button()
         val actions = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
             addView(tertiary)
             addView(primary)
             addView(secondary)
         }
         root.addView(title)
-        root.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        root.addView(bar, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(8) })
         root.addView(status)
         root.addView(actions)
         return Row(root, title, bar, status, primary, secondary, tertiary)
+    }
+
+    private fun card(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radius).toFloat()
     }
 
     private fun bind(r: Row, i: DownloadItem) {
@@ -161,18 +195,20 @@ class DownloadsSheet(
             Status.QUEUED -> "Menunggu…"
             Status.DOWNLOADING ->
                 if (i.total == 0) "Menyiapkan…"
-                else "${i.done}/${i.total} potongan · ${size(i.bytes)} · ${size(i.speedBps)}/s"
+                else "${i.done * 100 / i.total}% · ${size(i.bytes)} · ${size(i.speedBps)}/s"
             Status.MUXING -> "Menggabung ke MP4…"
             Status.PAUSED -> "Dijeda · ${i.done}/${i.total} potongan"
-            Status.DONE -> "Selesai · ${size(i.bytes)} · ada di folder Download"
+            Status.DONE -> "✓ Selesai · ${size(i.bytes)}"
             Status.FAILED -> "Gagal: ${i.error ?: "error tidak diketahui"}"
             Status.CANCELED -> "Dibatalkan"
         }
         if (i.status == Status.DOWNLOADING && i.eta().isNotEmpty()) r.status.append("\n" + i.eta())
-        if (i.status == Status.DOWNLOADING || i.status == Status.PAUSED || i.status == Status.FAILED) {
-            r.status.append("\n" + com.maglev.engine.browser.TokenClock.text())
-        }
-        r.status.setTextColor(if (i.status == Status.FAILED) 0xFFEF5350.toInt() else Color.GRAY)
+        r.status.setTextColor(when (i.status) {
+            Status.FAILED -> 0xFFEF5350.toInt()
+            Status.DONE -> 0xFF81C784.toInt()
+            else -> 0xFFB0BEC5.toInt()
+        })
+        if (i.status == Status.DONE) r.bar.visibility = View.GONE
 
         fun set(v: TextView, text: String?, click: () -> Unit) {
             if (text == null) { v.visibility = View.GONE; return }
@@ -200,7 +236,7 @@ class DownloadsSheet(
             }
             Status.DONE -> {
                 set(r.primary, "Buka") { open(i) }
-                set(r.secondary, "Hapus dari daftar") { manager.remove(i.id) }
+                set(r.secondary, "Hapus") { manager.remove(i.id) }
             }
             Status.CANCELED -> {
                 set(r.primary, null) {}

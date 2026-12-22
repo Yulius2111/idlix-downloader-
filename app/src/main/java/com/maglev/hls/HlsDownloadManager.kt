@@ -71,7 +71,7 @@ class HlsDownloadManager private constructor(private val app: Context) {
     private val tokenCarry = TokenCarry()
 
     /** Cookie WebView untuk alamat yang diminta, dipasang kalau permintaan belum membawa Cookie sendiri. */
-    val client: OkHttpClient = OkHttpClient.Builder()
+    private val base: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -90,6 +90,11 @@ class HlsDownloadManager private constructor(private val app: Context) {
             maxRequestsPerHost = 16
         })
         .build()
+
+    /** Penjaga umur token; dipakai player dan unduhan lewat [client]. */
+    val tokens = StreamTokenManager(base)
+    val client: OkHttpClient = base.newBuilder()
+        .apply { interceptors().add(0, TokenRefreshInterceptor(tokens)) }.build()
 
     init {
         _items.value = Persist.load(app)
@@ -127,13 +132,14 @@ class HlsDownloadManager private constructor(private val app: Context) {
     /** Daftarkan host segmen tiap kualitas/audio agar token ikut saat diputar. */
     suspend fun preparePlayback(url: String, headers: Map<String, String>) = withContext(Dispatchers.IO) {
         val master = runCatching { M3u8Parser.parse(client.fetchText(url, headers), url) as? MasterPlaylist }
-            .getOrNull() ?: return@withContext
+            .getOrNull() ?: return@withContext emptyList<Variant>()
         master.variants.flatMap { listOfNotNull(it.url, it.audioUrl) }.distinct().take(8).forEach { u ->
             runCatching {
                 val pl = M3u8Parser.parse(client.fetchText(u, headers), u) as MediaPlaylist
                 tokenCarry.adopt(u, pl.segments.map { it.url } + pl.segments.mapNotNull { it.key?.uri } + listOfNotNull(pl.initUrl))
             }
         }
+        master.variants
     }
 
     /**

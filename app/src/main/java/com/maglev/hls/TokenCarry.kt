@@ -62,7 +62,7 @@ internal class TokenCarry : Interceptor {
             val h = u.toHttpUrlOrNull() ?: continue
             val key = "${h.host}:${h.port}"
             if (key == phost) continue
-            parents.getOrPut(key) { ConcurrentHashMap() }.putIfAbsent(dirOf(h), parent)
+            parents.getOrPut(key) { ConcurrentHashMap() }[dirOf(h)] = parent
         }
     }
 

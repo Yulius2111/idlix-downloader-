@@ -98,7 +98,8 @@ object M3u8Parser {
                     url = resolve(base, line),
                     bandwidth = p["BANDWIDTH"]?.toLongOrNull() ?: p["AVERAGE-BANDWIDTH"]?.toLongOrNull() ?: 0L,
                     width = res?.getOrNull(0)?.toIntOrNull() ?: 0,
-                    height = res?.getOrNull(1)?.toIntOrNull() ?: 0,
+                    height = res?.getOrNull(1)?.toIntOrNull()
+                        ?: p["NAME"]?.let { Regex("(\\d{3,4})").find(it)?.value?.toIntOrNull() } ?: 0,
                     audioUrl = p["AUDIO"]?.let { audioByGroup[it] },
                 )
                 pending = null

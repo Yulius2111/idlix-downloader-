@@ -115,6 +115,8 @@ class MainActivity : Activity() {
         menu.onWebDev = { inspector.togglePanel() }
         menu.post { menu.setScanner(inspector.enabled); inspector.sync() }
         hls = HlsDownloadManager.get(this)
+        val app = applicationContext
+        hls.tokens.refresher = { old, page, headers -> PageRefresher.fresh(app, old, page, headers) }
         uiScope.launch {
             hls.items.collect { list ->
                 menu.setDownloads(list.count { it.isActive })
@@ -197,7 +199,9 @@ class MainActivity : Activity() {
             .filter { it.ext?.lowercase() in setOf("vtt", "srt") }.map { it.url }
         uiScope.launch {
             try {
+                hls.tokens.register(item.url, item.pageUrl.ifBlank { curUrl }, emptyMap())
                 val headers = hls.probe(item.url, headerCandidates(item)).headers
+                hls.tokens.register(item.url, item.pageUrl.ifBlank { curUrl }, headers)
                 val g = guessSubtitle(item.pageTitle.ifBlank { curTitle }, item.pageUrl.ifBlank { curUrl })
                 startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
                     .putExtra("url", item.url)
@@ -240,7 +244,7 @@ class MainActivity : Activity() {
                 }.mapNotNull { it.await() }.toMap()
             }
             val masters = infos.filterValues { it.master }.keys
-            if (!isFinishing) FoundSheet(this@MainActivity, streams, emptyList(), masters, infos.mapValues { it.value.text }) { pickFound(it) }.show()
+            if (!isFinishing) FoundSheet(this@MainActivity, streams.filter { it.url in masters }.ifEmpty { streams }, emptyList(), masters, infos.mapValues { it.value.text }) { pickFound(it) }.show()
         }
     }
 
@@ -392,6 +396,7 @@ class MainActivity : Activity() {
                 val clean = raw.removeSuffix(".mp4").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").ifBlank { "video" }
                 val subs = (browser.foundItems() + browser.hiddenItems())
                     .filter { it.ext?.lowercase() in setOf("vtt", "srt") }.map { it.url }
+                hls.tokens.register(item.url, item.pageUrl.ifBlank { curUrl }, probe.headers)
                 hls.enqueue(clean, item.url, probe.headers, v?.url, v?.audioUrl, 6, subtitles = subs)
                 Toast.makeText(this, "Mulai mengunduh. Lihat progres di tombol ⇩", Toast.LENGTH_LONG).show()
             }
@@ -497,35 +502,53 @@ class MainActivity : Activity() {
 
     /** Setelan: menu assistant. */
     private fun settings() {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        for ((key, label) in listOf("ads" to "Blokir iklan", "mp4" to "Blokir video MP4")) {
-            col.addView(android.widget.CheckBox(this).apply {
-                text = label
-                isChecked = prefs.getBoolean(key, true)
-                setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(4)) }
+        fun shape() = GradientDrawable().apply { setColor(0xFF272C34.toInt()); cornerRadius = dp(14).toFloat() }
+        fun section(title: String): LinearLayout {
+            col.addView(TextView(this).apply {
+                text = title; textSize = 12f; setTextColor(0xFF64B5F6.toInt())
+                setPadding(dp(4), dp(14), 0, dp(6))
             })
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = shape(); setPadding(dp(14), dp(4), dp(14), dp(4))
+                col.addView(this, -1, -2)
+            }
         }
-        col.addView(android.widget.CheckBox(this).apply {
-            text = "Assistant: Scanner HTML (eksperimen)"
-            isChecked = inspector.enabled
-            setOnCheckedChangeListener { _, v -> inspector.enabled = v; menu.setScanner(v) }
-        })
-        col.addView(TextView(this).apply { text = "Halaman Home (kosongkan = bawaan)"; setPadding(0, dp(12), 0, 0) })
-        val input = EditText(this).apply { setText(home); setSingleLine() }
-        col.addView(input)
-        // Isi kolom dengan halaman yang sedang dibuka.
-        col.addView(android.widget.Button(this).apply {
-            text = "Pakai halaman ini"
-            setOnClickListener { input.setText(curUrl) }
-        })
-        AlertDialog.Builder(this).setTitle("Setelan").setView(col)
+        fun toggle(box: LinearLayout, label: String, on: Boolean, change: (Boolean) -> Unit) =
+            box.addView(android.widget.Switch(this).apply {
+                text = label; textSize = 15f; setTextColor(Color.WHITE); isChecked = on
+                minHeight = dp(48)
+                setOnCheckedChangeListener { _, v -> change(v) }
+            }, -1, -2)
+        fun action(box: LinearLayout, label: String, click: () -> Unit) =
+            box.addView(TextView(this).apply {
+                text = "$label  ›"; textSize = 15f; setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER_VERTICAL; minHeight = dp(48)
+                setOnClickListener { click() }
+            }, -1, -2)
+
+        val block = section("Pemblokiran")
+        for ((key, label) in listOf("ads" to "Blokir iklan", "mp4" to "Blokir video MP4")) {
+            toggle(block, label, prefs.getBoolean(key, true)) { prefs.edit().putBoolean(key, it).apply() }
+        }
+        toggle(section("Eksperimen"), "Scanner HTML", inspector.enabled) { inspector.enabled = it; menu.setScanner(it) }
+
+        val page = section("Halaman Home (kosong = bawaan)")
+        val input = EditText(this).apply { setText(home); setSingleLine(); textSize = 14f; setTextColor(Color.WHITE) }
+        page.addView(input, -1, -2)
+        action(page, "Pakai halaman ini") { input.setText(curUrl) }
+
+        val other = section("Lainnya")
+        action(other, "Folder simpan") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 4712) }
+        action(other, "Izin latar belakang") { allowBackground() }
+
+        AlertDialog.Builder(this).setTitle("Setelan").setView(ScrollView(this).apply { addView(col) })
             .setPositiveButton("Terapkan") { _, _ ->
                 val t = input.text.toString().trim()
                 prefs.edit().apply { if (t.isEmpty()) remove("home") else putString("home", toUrl(t)) }.apply()
                 apply(); browser.reload()
             }
-            .setNeutralButton("Folder simpan") { _, _ -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 4712) }
-            .setNegativeButton("Izin latar belakang") { _, _ -> allowBackground() }
+            .setNegativeButton("Batal", null)
             .show()
     }
 
