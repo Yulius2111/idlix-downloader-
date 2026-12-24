@@ -3,7 +3,6 @@ name: Build APK Maglev
 on:
   push:
     branches: [main]
-    paths: ['*.zip']
   workflow_dispatch:
 
 concurrency:
@@ -44,6 +43,7 @@ jobs:
                 case "$only" in app|modules|native|scripts|gradle) break;; esac
                 tmp="$tmp/$only"
               done
+              rm -rf "$tmp/.git" "$tmp/.github"   # juga kalau zip punya folder pembungkus
               cp -a "$tmp"/. "$STAGE"/
             done
             if [ -n "$FULL" ]; then
