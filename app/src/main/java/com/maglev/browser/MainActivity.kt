@@ -502,6 +502,32 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    /** Isi nama dan link sendiri; dialog tetap terbuka kalau link tidak valid. */
+    private fun addBookmarkManual() {
+        val name = EditText(this).apply { hint = "Nama (boleh kosong)"; setSingleLine() }
+        val link = EditText(this).apply {
+            hint = "Link, contoh: example.com"; setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
+            addView(name, -1, -2); addView(link, -1, -2)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Tambah bookmark").setView(col)
+            .setPositiveButton("Simpan", null).setNegativeButton("Batal", null).create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val t = link.text.toString().trim()
+            if ('.' !in t || t.any { it.isWhitespace() }) { link.error = "Link tidak valid"; return@setOnClickListener }
+            val u = toUrl(t)
+            if (isBookmarked(u)) { link.error = "Sudah tersimpan"; return@setOnClickListener }
+            saveBookmarks(loadBookmarks().put(JSONObject().put("title", name.text.toString().trim()).put("url", u)))
+            refreshStar()
+            Toast.makeText(this, "Tersimpan", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+        }
+    }
+
     private fun toUrl(input: String): String {
         val t = input.trim()
         return when {
@@ -548,6 +574,8 @@ class MainActivity : Activity() {
         val input = EditText(this).apply { setText(home); setSingleLine(); textSize = 14f; setTextColor(Color.WHITE) }
         page.addView(input, -1, -2)
         action(page, "Pakai halaman ini") { input.setText(curUrl) }
+
+        action(section("Bookmark"), "Tambah bookmark manual") { addBookmarkManual() }
 
         val other = section("Lainnya")
         action(other, "Folder simpan") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 4712) }
