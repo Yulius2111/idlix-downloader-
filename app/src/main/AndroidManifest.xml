@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <application android:label="Yuhu Red" android:icon="@drawable/cherry" android:usesCleartextTraffic="true"
+    <application android:label="Yuhuu Idlix" android:icon="@drawable/cherry" android:usesCleartextTraffic="true"
         android:theme="@style/Kw">
         <activity android:name=".PlayerActivity" android:exported="false" android:screenOrientation="sensorLandscape"
             android:theme="@style/Kw.Player"

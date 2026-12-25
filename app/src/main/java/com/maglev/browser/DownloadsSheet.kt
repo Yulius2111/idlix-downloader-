@@ -297,7 +297,7 @@ class DownloadsSheet(
 
     private fun showCatalog() {
         val text = buildString {
-            append("Semua kegagalan yang dikenali Maglev, dengan penyebab dan solusinya.\n")
+            append("Semua kegagalan yang dikenali Yuhuu Idlix, dengan penyebab dan solusinya.\n")
             StreamDiagnostics.catalog().forEachIndexed { n, d ->
                 append("\n${n + 1}. ${d.asText()}\n")
             }

@@ -39,7 +39,7 @@ object StreamLinkRefresh {
         val html = try {
             fetch(page, userAgent, if (RegistrableHost.same(hostOf(page), hostOf(frameUrl))) cookie else null, if (outer != null) null else referer, readMs)
         } catch (e: IllegalArgumentException) {
-            return Json.failure("INVALID_SOURCE", "That page address isn't one Maglev can read.")
+            return Json.failure("INVALID_SOURCE", "That page address isn't one Yuhuu Idlix can read.")
         } catch (e: java.net.SocketTimeoutException) {
             return Json.failure("NETWORK", "The page took too long to answer.")
         } catch (e: Exception) {

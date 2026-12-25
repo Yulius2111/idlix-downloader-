@@ -3,12 +3,15 @@ package com.maglev.browser
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 
-/** Terjemah kata Inggris -> Indonesia lewat endpoint Google Translate (tanpa API key, butuh internet). Hasil di-cache. */
+/** Terjemah kata Inggris -> Indonesia lewat DeepL API Free (satu arah, butuh internet). Hasil di-cache. */
 object WordTranslate {
+    private const val ENDPOINT = "https://api-free.deepl.com/v2/translate"
+    private const val API_KEY = "ba06320f-96c6-4d2e-806c-f06f43778ec6:fx"
+
     private val cache = HashMap<String, String>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -23,16 +26,31 @@ object WordTranslate {
             var res: String? = null
             var err: String? = null
             try {
-                val u = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=id&dt=t&q=" +
-                    URLEncoder.encode(key, "UTF-8")
-                val c = URL(u).openConnection() as HttpURLConnection
+                val body = JSONObject()
+                    .put("text", JSONArray().put(key))      // hanya 1 kata yang diketuk
+                    .put("source_lang", "EN")
+                    .put("target_lang", "ID")
+                    .toString().toByteArray(Charsets.UTF_8)
+                val c = URL(ENDPOINT).openConnection() as HttpURLConnection
                 c.connectTimeout = 10000; c.readTimeout = 15000
-                c.setRequestProperty("User-Agent", "Mozilla/5.0")
-                val body = c.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
-                val segs = JSONArray(body).getJSONArray(0)
-                val sb = StringBuilder()
-                for (i in 0 until segs.length()) sb.append(segs.getJSONArray(i).optString(0))
-                res = sb.toString().trim().ifEmpty { null }
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setRequestProperty("Authorization", "DeepL-Auth-Key $API_KEY")
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body) }
+                val code = c.responseCode
+                if (code == 200) {
+                    val json = c.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+                    res = JSONObject(json).getJSONArray("translations")
+                        .getJSONObject(0).optString("text").trim().ifEmpty { null }
+                } else {
+                    err = when (code) {
+                        403 -> "API key DeepL ditolak."
+                        429 -> "Terlalu banyak permintaan, coba lagi."
+                        456 -> "Kuota DeepL habis."
+                        else -> "DeepL gagal (HTTP $code)."
+                    }
+                }
             } catch (e: Exception) {
                 err = "Terjemahan gagal, cek koneksi internet."
             }

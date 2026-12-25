@@ -62,7 +62,7 @@ object StreamDiagnostics {
                     "SAMPLE-AES, atau DRM (Widevine/FairPlay/PlayReady): kunci tidak bisa diambil lewat HTTP biasa",
                     "METHOD lain selain AES-128",
                 ),
-                listOf("Stream berDRM tidak bisa diunduh oleh Maglev", "Kalau hanya AES-128 yang diharapkan, jalankan Analyst untuk melihat METHOD dan KEYFORMAT sebenarnya"),
+                listOf("Stream berDRM tidak bisa diunduh oleh Yuhuu Idlix", "Kalau hanya AES-128 yang diharapkan, jalankan Analyst untuk melihat METHOD dan KEYFORMAT sebenarnya"),
             )
             "ext-x-key tanpa uri" in low || "panjang kunci aes" in low -> Diagnosis(
                 "Kunci enkripsi tidak bisa dipakai",
@@ -75,7 +75,7 @@ object StreamDiagnostics {
             )
             "byterange" in low -> Diagnosis(
                 "Playlist memakai BYTERANGE",
-                listOf("Segmen berupa potongan byte dalam satu berkas besar; parser Maglev belum mendukungnya"),
+                listOf("Segmen berupa potongan byte dalam satu berkas besar; parser Yuhuu Idlix belum mendukungnya"),
                 listOf("Belum ada solusi di sisi pengguna; fitur ini perlu ditambahkan di parser"),
             )
             "playlist live" in low -> Diagnosis(
@@ -228,7 +228,7 @@ object StreamDiagnostics {
 
     private fun unknown(e: String) = Diagnosis(
         e.take(160),
-        listOf("Penyebab belum dikenali oleh Maglev"),
+        listOf("Penyebab belum dikenali oleh Yuhuu Idlix"),
         listOf("Buka Detail dan lihat log tahapan", "Jalankan Analyst manual, lalu salin laporannya"),
     )
 

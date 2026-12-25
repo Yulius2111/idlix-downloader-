@@ -1,0 +1,127 @@
+name: Build APK Yuhuu Idlix
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Ekstrak zip ke repo dan bersihkan
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ZIPS=(*.zip)
+          if [ ${#ZIPS[@]} -gt 0 ]; then
+            mapfile -t SORTED < <(for f in "${ZIPS[@]}"; do echo "$(git log -1 --format=%ct -- "$f")|$f"; done | sort -t'|' -k1,1n -k2,2 | cut -d'|' -f2)
+            START=0; FULL=""
+            for i in "${!SORTED[@]}"; do
+              if unzip -Z1 "${SORTED[$i]}" | grep -E '(^|/)settings\.gradle(\.kts)?$' >/dev/null; then START=$i; FULL=1; fi
+            done
+            STAGE=$(mktemp -d)
+            for z in "${SORTED[@]:$START}"; do
+              tmp=$(mktemp -d); unzip -q -o "$z" -d "$tmp"; rm -rf "$tmp/__MACOSX" "$tmp/.git" "$tmp/.github"
+              while [ "$(ls -A "$tmp" | wc -l)" = 1 ]; do
+                only="$(ls -A "$tmp")"
+                [ -d "$tmp/$only" ] || break
+                case "$only" in app|modules|native|scripts|gradle) break;; esac
+                tmp="$tmp/$only"
+              done
+              rm -rf "$tmp/.git" "$tmp/.github"   # juga kalau zip punya folder pembungkus
+              cp -a "$tmp"/. "$STAGE"/
+            done
+            if [ -n "$FULL" ]; then
+              find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf {} +
+            fi
+            cp -a "$STAGE"/. .
+            rm -f ./*.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Update source dari zip" || echo "Tidak ada perubahan"
+            git push
+          fi
+          test -f settings.gradle || { echo "::error::Unggah zip proyek lengkap."; exit 1; }
+
+      - name: Nomor versi berikutnya
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAGS=$(gh release list --limit 1000 --json tagName -q '.[].tagName')
+          LAST=$(sed -n 's/^build-\([0-9]*\)$/\1/p' <<<"$TAGS" | sort -n | tail -1)
+          N=$(( ${LAST:-0} + 1 ))
+          sed -i "s/versionCode [0-9]*/versionCode $(( N + 100 ))/; s/versionName \"[^\"]*\"/versionName \"2.$N\"/" app/build.gradle
+          echo "N=$N" >> "$GITHUB_ENV"
+          echo "VER=2.$N" >> "$GITHUB_ENV"
+
+      - name: Kemas source
+        run: zip -qr "$RUNNER_TEMP/yuhuu-idlix-source-${{ env.VER }}.zip" . -x '.git/*'
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: native/maglev-core }
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: true
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-ndk }
+
+      - name: Build ad blocker (arm64)
+        working-directory: native/maglev-core
+        run: cargo ndk -t arm64-v8a --platform 24 -o ../../app/src/main/jniLibs build --release
+
+      - name: Filter lists
+        run: |
+          node scripts/build-filter-lists.js app/src/main/assets/filters
+          node scripts/build-filter-resources.js app/src/main/assets/filter-resources.json
+
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+
+      - name: Build
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Ganti nama APK
+        run: mv app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/yuhuu-idlix-$VER.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yuhuu-idlix-${{ env.VER }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Simpan ke Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$N" app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/yuhuu-idlix-source-${{ env.VER }}.zip" \
+            --target "$(git rev-parse HEAD)" --title "Yuhuu Idlix $VER" --notes "APK dan source code"
