@@ -59,7 +59,7 @@ jobs:
           fi
           test -f settings.gradle || { echo "::error::Unggah zip proyek lengkap."; exit 1; }
 
-      - name: Nomor versi berikutnya
+      - name: Nomor versi
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -68,9 +68,9 @@ jobs:
           TAGS=$(gh release list --limit 1000 --json tagName -q '.[].tagName')
           LAST=$(sed -n 's/^build-\([0-9]*\)$/\1/p' <<<"$TAGS" | sort -n | tail -1)
           N=$(( ${LAST:-0} + 1 ))
-          sed -i "s/versionCode [0-9]*/versionCode $(( N + 100 ))/; s/versionName \"[^\"]*\"/versionName \"2.$N\"/" app/build.gradle
+          sed -i "s/versionCode [0-9]*/versionCode $(( N + 100 ))/" app/build.gradle
           echo "N=$N" >> "$GITHUB_ENV"
-          echo "VER=2.$N" >> "$GITHUB_ENV"
+          echo "VER=$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' app/build.gradle)" >> "$GITHUB_ENV"
 
       - name: Kemas source
         run: zip -qr "$RUNNER_TEMP/yuhuu-idlix-source-${{ env.VER }}.zip" . -x '.git/*'
