@@ -69,7 +69,7 @@ async fn engine(dir: PathBuf, password: String) -> Result<Engine> {
     let listener = TcpListener::bind_tcp(address, Default::default())?;
     let port = listener.bind_addr().port();
     let http = HttpApi::new(
-        Api::new(session.clone(), None),
+        Api::new(session.clone(), None, None),
         Some(HttpApiOptions {
             read_only: true,
             basic_auth: Some(("yuhuu".to_string(), password.clone())),
