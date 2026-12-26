@@ -8,15 +8,21 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.alerts.AddTorrentAlert
+import org.libtorrent4j.alerts.Alert
+import org.libtorrent4j.alerts.AlertType
 
 /**
  * Streaming torrent: libtorrent4j mengunduh berurutan, ExoPlayer memutar lewat server range
@@ -79,11 +85,21 @@ object TorrentEngine {
         val size = files.fileSize(index)
         if (size > root.usableSpace) return Result(null, "", "memori HP tidak cukup untuk file ${size shr 20} MB")
 
-        s.download(info, dir)
-        var handle = s.find(info.infoHashV1())
-        var tries = 0
-        while (handle == null && tries++ < 100) { Thread.sleep(100); handle = s.find(info.infoHashV1()) }
-        val h = handle ?: return Result(null, "", "torrent tidak bisa ditambahkan")
+        // pegangan torrent diambil dari pemberitahuan "torrent ditambahkan"
+        val added = LinkedBlockingQueue<TorrentHandle>()
+        val listener = object : AlertListener {
+            override fun types() = intArrayOf(AlertType.ADD_TORRENT.swig())
+            override fun alert(alert: Alert<*>) {
+                s.find((alert as AddTorrentAlert).handle().infoHash())?.let { added.offer(it) }
+            }
+        }
+        s.addListener(listener)
+        val h = try {
+            s.download(info, dir)
+            added.poll(15, TimeUnit.SECONDS)
+        } finally {
+            s.removeListener(listener)
+        } ?: return Result(null, "", "torrent tidak bisa ditambahkan")
         if (mine != generation) { s.remove(h, SessionHandle.DELETE_FILES); check(mine) }
 
         // hanya file yang diputar yang diunduh, berurutan dari depan
