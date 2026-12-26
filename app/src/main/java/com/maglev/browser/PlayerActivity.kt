@@ -63,6 +63,12 @@ class PlayerActivity : Activity() {
     }
 
     private lateinit var view: PlayerView
+    private var splash: View? = null
+
+    private fun hideSplash() {
+        splash?.let { (it.parent as? FrameLayout)?.removeView(it) }
+        splash = null
+    }
     private lateinit var overlay: CaptionOverlay
     private lateinit var taps: TapGestures
     private var fileStarts: List<Long> = emptyList()   // awal tiap baris dari file subtitle terpasang
@@ -122,6 +128,8 @@ class PlayerActivity : Activity() {
             topMargin = dp(16); rightMargin = dp(24)
         })
         val swipe = SwipeControls(this, root)
+        val splash = if (intent.getBooleanExtra("art", false)) LoadingSplash(this) else null
+        splash?.let { root.addView(it, FrameLayout.LayoutParams(-1, -1)); this.splash = it }
         setContentView(root)
         view.subtitleView?.visibility = View.GONE   // subtitle digambar CaptionOverlay (kata bisa diketuk)
         immersive()
@@ -176,7 +184,10 @@ class PlayerActivity : Activity() {
                 .setPreferredTextLanguages("en", "id", "in")
                 .setSelectUndeterminedTextLanguage(true).build()
             p.addListener(object : Player.Listener {
+                override fun onRenderedFirstFrame() = hideSplash()
+
                 override fun onPlayerError(error: PlaybackException) {
+                    hideSplash()
                     toast("Gagal memutar: ${error.errorCodeName}")
                 }
 

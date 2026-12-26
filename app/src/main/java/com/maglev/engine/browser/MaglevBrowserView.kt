@@ -85,6 +85,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
 
     // Event names are the property names; they must match Events(...) in MaglevEngineModule.
+    var onPlayTap: ((String, String, String) -> Unit)? = null
     private val onPage by EventDispatcher<Map<String, Any?>>()
     private val onFound by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
@@ -1296,6 +1297,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         w.setOnScrollChangeListener { _, _, y, _, oy -> onScrollDelta?.invoke(y - oy, y) }
         installStreamSniff(w)
+        PlayTap.install(w) { t, l, b -> onPlayTap?.invoke(t, l, b) }
         applyGpcScript(w)
         installFileHook(w)
         netLogInstalled = false
@@ -1432,6 +1434,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Every file found on the current page, oldest first. Main thread. */
     fun foundItems(): List<FoundItem> = tracker.snapshot()
+    fun foundSince(time: Long): List<FoundItem> = tracker.since(time)
 
     /** Everything filtered out of [foundItems] on this page, oldest first. Main thread. */
     fun hiddenItems(): List<FoundItem> = hiddenTracker.snapshot()

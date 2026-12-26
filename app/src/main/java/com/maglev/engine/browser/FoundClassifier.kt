@@ -286,6 +286,8 @@ object FoundClassifier {
 class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
+    // waktu terakhir tiap alamat terlihat, juga kalau sudah pernah tercatat
+    private val seenAt = HashMap<String, Long>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
     private var frameUa: String? = null
@@ -320,6 +322,7 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
      */
     @Synchronized
     fun add(item: FoundItem): Boolean {
+        seenAt[item.id] = System.currentTimeMillis()
         val prev = items[item.id]
         if (prev != null) {
             // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
@@ -364,6 +367,10 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     @Synchronized
     fun size(): Int = items.size
 
+    /** Hanya item yang terlihat sejak [time]. */
+    @Synchronized
+    fun since(time: Long): List<FoundItem> = items.values.filter { (seenAt[it.id] ?: 0L) >= time }
+
     /** Every item held, oldest first (the pull request build's state dump). */
     @Synchronized
     fun snapshot(): List<FoundItem> = items.values.toList()
@@ -372,6 +379,7 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     fun clear() {
         items.clear()
         pending.clear()
+        seenAt.clear()
         requestUas.clear()
     }
 }

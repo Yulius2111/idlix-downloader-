@@ -68,11 +68,64 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private var splash: LoadingSplash? = null
+    private var waiting: kotlinx.coroutines.Job? = null
+
+    /** Tombol Play di halaman diketuk: tampilkan loading, tunggu link master, lalu putar. */
+    private fun awaitLink(title: String, logo: String, back: String) {
+        if (splash != null || !prefs.getBoolean("autoplay", false)) return
+        val tappedAt = System.currentTimeMillis()
+        val wanted = guessSubtitle().title   // judul film saat diketuk
+        Art.load(title.ifBlank { wanted }, logo, back)
+        val s = LoadingSplash(this)
+        splash = s
+        addContentView(s, FrameLayout.LayoutParams(-1, -1))
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        fullscreen(true)
+        waiting = uiScope.launch {
+            var ticks = 0
+            while (true) {
+                kotlinx.coroutines.delay(500)
+                ticks++
+                // hanya link yang terlihat setelah ketukan dan judulnya sama; link lama tidak dipakai
+                val item = browser.foundSince(tappedAt).lastOrNull {
+                    it.url in masterUrls &&
+                        guessSubtitle(it.pageTitle.ifBlank { curTitle }, it.pageUrl.ifBlank { curUrl }).title.equals(wanted, true)
+                }
+                if (item != null) { play(item); break }
+                if (ticks == 40) s.offerPage { closeSplash() }
+            }
+        }
+    }
+
+    private fun closeSplash() {
+        waiting?.cancel()
+        val s = splash ?: return
+        (s.parent as? android.view.ViewGroup)?.removeView(s)
+        splash = null
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        fullscreen(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun fullscreen(on: Boolean) {
+        window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+    }
+
+    override fun onResume() { super.onResume(); browser.setActive(true) }
+
+    override fun onStop() {
+        if (splash != null && waiting?.isActive != true) closeSplash()
+        super.onStop()
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         browser = MaglevBrowserView(this, AppContext(this))
         window.decorView.post { browser.setNetLog(true) }
         browser.orientation = LinearLayout.VERTICAL
+        browser.onPlayTap = { t, l, b -> awaitLink(t, l, b) }
         browser.onEvent = { name, data -> runOnUiThread { event(name, data as? Map<*, *>) } }
 
         address = EditText(this).apply {
@@ -193,8 +246,8 @@ class MainActivity : Activity() {
     }
 
     /** Putar master yang paling baru ditemukan. */
-    private fun play() {
-        val item = browser.foundItems().lastOrNull { it.url in masterUrls } ?: return
+    private fun play(chosen: FoundItem? = null) {
+        val item = chosen ?: browser.foundItems().lastOrNull { it.url in masterUrls } ?: return
         val subs = (browser.foundItems() + browser.hiddenItems())
             .filter { it.ext?.lowercase() in setOf("vtt", "srt") }.map { it.url }
         uiScope.launch {
@@ -203,7 +256,9 @@ class MainActivity : Activity() {
                 val headers = hls.probe(item.url, headerCandidates(item)).headers
                 hls.tokens.register(item.url, item.pageUrl.ifBlank { curUrl }, headers)
                 val g = guessSubtitle(item.pageTitle.ifBlank { curTitle }, item.pageUrl.ifBlank { curUrl })
+                browser.setActive(false)   // suara player web dimatikan
                 startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
+                    .putExtra("art", chosen != null)
                     .putExtra("url", item.url)
                     .putExtra("title", g.title)
                     .putExtra("season", g.season ?: -1)
@@ -214,6 +269,7 @@ class MainActivity : Activity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                closeSplash()
                 Toast.makeText(this@MainActivity, "Link tidak bisa dibuka, muat ulang halaman", Toast.LENGTH_LONG).show()
             }
         }
@@ -570,6 +626,8 @@ class MainActivity : Activity() {
         }
         toggle(section("Eksperimen"), "Scanner HTML", inspector.enabled) { inspector.enabled = it; menu.setScanner(it) }
 
+        toggle(section("Pemutar"), "Autoplay", prefs.getBoolean("autoplay", false)) { prefs.edit().putBoolean("autoplay", it).apply() }
+
         val page = section("Halaman Home (kosong = bawaan)")
         val input = EditText(this).apply { setText(home); setSingleLine(); textSize = 14f; setTextColor(Color.WHITE) }
         page.addView(input, -1, -2)
@@ -673,7 +731,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (menu.isOpen) menu.close() else if (canBack) browser.goBack() else super.onBackPressed()
+        if (splash != null) closeSplash() else if (menu.isOpen) menu.close() else if (canBack) browser.goBack() else super.onBackPressed()
     }
 
     private companion object {
