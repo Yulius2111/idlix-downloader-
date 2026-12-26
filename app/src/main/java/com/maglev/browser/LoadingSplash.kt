@@ -22,6 +22,7 @@ object Art {
     var back: Bitmap? = null
     var onChange: (() -> Unit)? = null
     private var job: Job? = null
+    private var full = false   // background asli sudah ada (bukan thumbnail sementara)
 
     // progres: satu kurva mulus, lamanya = rata-rata dari ketuk sampai video benar-benar jalan
     private var prefs: android.content.SharedPreferences? = null
@@ -90,25 +91,31 @@ object Art {
         if (backUrl.isNotBlank()) image(backUrl)
     }
 
-    fun load(name: String, logoUrl: String, backUrl: String) {
+    fun load(name: String, logoUrl: String, backUrl: String, thumbUrl: String = "") {
         job?.cancel()
         // film yang sama: gambar lama dipertahankan supaya tidak kedip
-        if (!name.equals(title, true)) { logo = null; back = null }
+        if (!name.equals(title, true)) { logo = null; back = null; full = false }
         title = name; onChange?.invoke()
         val pageLogo = image(logoUrl)
         val pageBack = image(backUrl)
+        val thumb = if (thumbUrl.isBlank()) null else image(thumbUrl)
         job = scope.launch {
+            launch { thumb?.await()?.let { if (!full && back == null) { back = it; onChange?.invoke() } } }
             // masing-masing tampil begitu selesai, tidak saling menunggu
             launch { pageLogo.await()?.let { logo = it; onChange?.invoke() } }
-            launch { pageBack.await()?.takeIf { it.width > it.height }?.let { back = it; onChange?.invoke() } }
+            launch { pageBack.await()?.takeIf { it.width > it.height }?.let { back = it; full = true; onChange?.invoke() } }
         }.also { first ->
             scope.launch {
                 first.join()
-                if (job !== first || (logo != null && back != null) || name.isBlank()) return@launch
+                if (job !== first || (logo != null && full) || name.isBlank()) return@launch
                 val id = imdb(name) ?: return@launch
                 val l = logo ?: image("https://images.metahub.space/logo/medium/$id/img").await()
-                val g = back ?: image("https://images.metahub.space/background/medium/$id/img").await()
-                if (job === first) { logo = l; back = g; onChange?.invoke() }
+                val g = if (full) back else image("https://images.metahub.space/background/medium/$id/img").await()
+                if (job === first) {
+                    logo = l
+                    if (g != null) { back = g; full = true }
+                    onChange?.invoke()
+                }
             }
         }
     }

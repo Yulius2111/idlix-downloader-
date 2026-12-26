@@ -74,11 +74,11 @@ class MainActivity : Activity() {
     private var wanted = ""   // judul film yang sedang ditunggu
 
     /** Tombol Play di halaman diketuk: tampilkan loading, tunggu link master, lalu putar. */
-    private fun awaitLink(title: String, logo: String, back: String, url: String) {
+    private fun awaitLink(title: String, logo: String, back: String, url: String, thumb: String) {
         if (splash != null || !prefs.getBoolean("autoplay", false)) return
         val tappedAt = System.currentTimeMillis()
         wanted = guessSubtitle("", url.ifBlank { curUrl }).title
-        Art.load(title.ifBlank { wanted.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }, logo, back)
+        Art.load(title.ifBlank { wanted.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }, logo, back, thumb)
         Art.begin(this)
         val s = LoadingSplash(this)
         splash = s
@@ -151,7 +151,7 @@ class MainActivity : Activity() {
         if (hasFocus) fullscreen(splash != null)
     }
 
-    override fun onResume() { super.onResume(); browser.setActive(true) }
+    override fun onResume() { super.onResume(); browser.setActive(true); browser.holdMedia() }
 
     override fun onStop() {
         if (splash != null && waiting?.isActive != true) closeSplash()
@@ -164,8 +164,8 @@ class MainActivity : Activity() {
         window.decorView.post { browser.setNetLog(true) }
         browser.orientation = LinearLayout.VERTICAL
         fullscreen()
-        browser.onPlayTap = { t, l, b, tap, u ->
-            if (tap) awaitLink(t, l, b, u)
+        browser.onPlayTap = { t, l, b, tap, u, th ->
+            if (tap) awaitLink(t, l, b, u, th)
             else if (prefs.getBoolean("autoplay", false)) {
                 Art.prefetch(l, b)
                 // loading dari "lanjutkan menonton" belum punya gambar: pakai gambar halaman begitu ada
@@ -311,6 +311,7 @@ class MainActivity : Activity() {
                 hls.tokens.register(item.url, item.pageUrl.ifBlank { curUrl }, headers)
                 val g = guessSubtitle(item.pageTitle.ifBlank { curTitle }, item.pageUrl.ifBlank { curUrl })
                 browser.setMuted(true)
+                browser.holdMedia()
                 browser.setActive(false)   // suara player web dimatikan
                 startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
                     .putExtra("art", chosen != null)

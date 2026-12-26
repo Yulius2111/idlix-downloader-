@@ -85,7 +85,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
 
     // Event names are the property names; they must match Events(...) in MaglevEngineModule.
-    var onPlayTap: ((String, String, String, Boolean, String) -> Unit)? = null
+    var onPlayTap: ((String, String, String, Boolean, String, String) -> Unit)? = null
     private val onPage by EventDispatcher<Map<String, Any?>>()
     private val onFound by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
@@ -737,6 +737,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         androidx.webkit.WebViewCompat.setAudioMuted(webView, muted)
     }
 
+    /** Pause semua video web (termasuk di iframe) sampai playernya diketuk lagi. */
+    fun holdMedia() {
+        if (!destroyed) webView.evaluateJavascript("window.__maglevHold&&window.__maglevHold()", null)
+    }
+
     fun setActive(value: Boolean) {
         if (value == active) return
         active = value
@@ -1303,7 +1308,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         w.setOnScrollChangeListener { _, _, y, _, oy -> onScrollDelta?.invoke(y - oy, y) }
         installStreamSniff(w)
-        PlayTap.install(w) { t, l, b, tap, u -> onPlayTap?.invoke(t, l, b, tap, u) }
+        PlayTap.install(w) { t, l, b, tap, u, th -> onPlayTap?.invoke(t, l, b, tap, u, th) }
         applyGpcScript(w)
         installFileHook(w)
         netLogInstalled = false

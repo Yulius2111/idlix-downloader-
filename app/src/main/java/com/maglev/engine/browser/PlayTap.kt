@@ -25,10 +25,10 @@ object PlayTap {
   function send(tap, url){ var m = read(); m.tap = tap; m.url = url || location.href; MaglevPlayTap.postMessage(JSON.stringify(m)); }
   // film lanjutan memakai ?play=1 dan diputar web tanpa tombol Play
   var auto = /[?&]play=1(&|$)/, done = '';
-  function start(url, path){
+  function start(url, path, thumb){
     if (done === path) return;
     done = path;
-    MaglevPlayTap.postMessage(JSON.stringify({tap: true, url: url, title: '', logo: '', back: ''}));
+    MaglevPlayTap.postMessage(JSON.stringify({tap: true, url: url, title: '', logo: '', back: '', thumb: thumb || ''}));
   }
   // kirim lebih awal supaya gambar sudah diunduh sebelum Play diketuk
   var last = '', timer = 0;
@@ -47,18 +47,59 @@ object PlayTap {
     if (!e.isTrusted || !e.target.closest) return;
     if (e.target.closest('button[aria-label="Play"]')) { done = location.pathname; send(true); return; }
     var a = e.target.closest('a[href]');
-    if (a && auto.test(a.search)) { done = ''; start(a.href, a.pathname); }
+    if (a && auto.test(a.search)) {
+      var img = a.querySelector('img');
+      done = ''; start(a.href, a.pathname, img ? (img.currentSrc || img.src) : '');
+    }
   }, true);
 })();
 """
 
-    fun install(w: WebView, onArt: (title: String, logo: String, back: String, tap: Boolean, url: String) -> Unit) {
+    /**
+     * Semua frame: video web hanya boleh jalan setelah playernya sendiri diketuk. Autoplay situs/Shaka langsung
+     * dipause, tetapi playlist tetap dimuat sehingga link tetap terdeteksi.
+     */
+    private const val HOLD = """
+(function(){
+  if (window.__maglevHold) return;
+  var ok = false;
+  var box = 'video,.shaka-video-container,[data-shaka-player-container],.shaka-controls-container,.jwplayer,.video-js,.plyr';
+  function inPlayer(t){
+    if (!t || !t.closest) return false;
+    if (t.closest(box)) return true;
+    // tombol buatan situs yang menumpuk di atas video
+    for (var n = t, i = 0; n && n !== document.body && i < 4; n = n.parentElement, i++) if (n.querySelector('video')) return true;
+    return false;
+  }
+  function check(e){
+    var m = e.target;
+    // video hiasan (bisu dan berulang) dibiarkan
+    if (!ok && m && m.pause && !(m.muted && m.loop)) m.pause();
+  }
+  function hold(){
+    ok = false;
+    document.querySelectorAll('video,audio').forEach(function(m){ if (!(m.muted && m.loop)) m.pause(); });
+    for (var i = 0; i < window.frames.length; i++) window.frames[i].postMessage('maglev-hold', '*');
+  }
+  window.addEventListener('click', function(e){ if (e.isTrusted && inPlayer(e.target)) ok = true; }, true);
+  document.addEventListener('play', check, true);
+  document.addEventListener('playing', check, true);
+  document.addEventListener('visibilitychange', function(){ if (document.hidden) hold(); });
+  window.addEventListener('message', function(e){ if (e.data === 'maglev-hold') hold(); });
+  window.__maglevHold = hold;
+})();
+"""
+
+    fun install(w: WebView, onArt: (title: String, logo: String, back: String, tap: Boolean, url: String, thumb: String) -> Unit) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(w, HOLD, setOf("*"))
+        }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         WebViewCompat.addWebMessageListener(w, "MaglevPlayTap", setOf("*")) { _, m, _, main, _ ->
             if (!main) return@addWebMessageListener
             val j = try { JSONObject(m.data ?: "") } catch (_: Exception) { return@addWebMessageListener }
-            onArt(j.optString("title"), j.optString("logo"), j.optString("back"), j.optBoolean("tap"), j.optString("url"))
+            onArt(j.optString("title"), j.optString("logo"), j.optString("back"), j.optBoolean("tap"), j.optString("url"), j.optString("thumb"))
         }
         WebViewCompat.addDocumentStartJavaScript(w, SCRIPT, setOf("*"))
     }
