@@ -25,6 +25,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -247,7 +249,10 @@ class PlayerActivity : Activity() {
     }
 
     private fun attach(sources: DefaultMediaSourceFactory) {
-            val p = ExoPlayer.Builder(this)
+            val p = ExoPlayer.Builder(this, DefaultRenderersFactory(this)
+                    // audio pakai FFmpeg dulu; decoder bawaan HP dicoba lagi kalau yang utama gagal
+                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                    .setEnableDecoderFallback(true))
                 // cadangan 2 menit supaya pergantian token tidak terasa
                 .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1500, 3000).build())
                 .setMediaSourceFactory(sources).build()
@@ -273,7 +278,11 @@ class PlayerActivity : Activity() {
 
                 override fun onPlayerError(error: PlaybackException) {
                     hideSplash()
-                    toast("Gagal memutar: ${error.errorCodeName}")
+                    // sebut format yang gagal supaya ketahuan video atau audio
+                    val format = (error as? ExoPlaybackException)
+                        ?.takeIf { it.type == ExoPlaybackException.TYPE_RENDERER }?.rendererFormat
+                    val detail = format?.let { "\n${it.sampleMimeType} ${it.codecs.orEmpty()} ${it.width}x${it.height}" }.orEmpty()
+                    toast("Gagal memutar: ${error.errorCodeName}$detail")
                 }
 
                 override fun onPositionDiscontinuity(a: Player.PositionInfo, b: Player.PositionInfo, reason: Int) {

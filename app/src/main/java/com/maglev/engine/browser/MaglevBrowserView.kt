@@ -90,7 +90,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val onFound by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
     private val onDownloadRequest by EventDispatcher<Map<String, Any?>>()
-    private val onMagnet by EventDispatcher<Map<String, Any?>>()
+    /** Halaman membuka link magnet lewat ketukan pengguna. */
+    var onMagnetLink: ((String) -> Unit)? = null
     private val onRefused by EventDispatcher<Map<String, Any?>>()
     private val onCrashed by EventDispatcher<Map<String, Any?>>()
     private val onPageNote by EventDispatcher<Map<String, Any?>>()
@@ -2179,7 +2180,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val uri = request.url ?: return true
             val scheme = uri.scheme?.lowercase()
             if (scheme == "magnet") {
-                if (request.hasGesture()) onMagnet(mapOf("uri" to uri.toString())) else refuse(uri.toString(), "scheme")
+                if (request.hasGesture()) onMagnetLink?.invoke(uri.toString()) else refuse(uri.toString(), "scheme")
                 return true
             }
             if (!request.isForMainFrame) {

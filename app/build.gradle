@@ -2,7 +2,7 @@ plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 android {
     namespace 'com.maglev.browser'
     compileSdk 36
-    defaultConfig { applicationId 'com.maglev.browser'; minSdk 24; targetSdk 34; versionCode 6; versionName "5.0" }
+    defaultConfig { applicationId 'com.maglev.browser'; minSdk 24; targetSdk 34; versionCode 6; versionName "5.0"; ndk { abiFilters "arm64-v8a" } }
     signingConfigs { test { storeFile rootProject.file('maglev-test.jks'); storePassword 'maglev-test'; keyAlias 'maglev-test'; keyPassword 'maglev-test' } }
     buildTypes { release { signingConfig signingConfigs.test } }
     packaging { jniLibs { useLegacyPackaging true } }
@@ -14,6 +14,8 @@ dependencies {
     implementation 'androidx.media3:media3-muxer:1.11.1'
     implementation 'androidx.media3:media3-exoplayer:1.11.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
+    // decoder audio tambahan (AC3, E-AC3, DTS, dll); versinya harus mengikuti versi media3
+    implementation 'io.put:media3-ffmpeg-decoder:1.11.1+1'
     implementation 'androidx.media3:media3-ui:1.11.1'
     implementation 'androidx.media3:media3-datasource-okhttp:1.11.1'
     implementation 'androidx.media3:media3-container:1.11.1'

@@ -1,33 +1,4 @@
-plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
-android {
-    namespace 'com.maglev.browser'
-    compileSdk 36
-    defaultConfig { applicationId 'com.maglev.browser'; minSdk 24; targetSdk 34; versionCode 6; versionName "5.0" }
-    signingConfigs { test { storeFile rootProject.file('maglev-test.jks'); storePassword 'maglev-test'; keyAlias 'maglev-test'; keyPassword 'maglev-test' } }
-    buildTypes { release { signingConfig signingConfigs.test } }
-    packaging { jniLibs { useLegacyPackaging true } }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    kotlinOptions { jvmTarget = '17' }
-    lint { checkReleaseBuilds false }
-}
-dependencies {
-    implementation 'androidx.media3:media3-muxer:1.11.1'
-    implementation 'androidx.media3:media3-exoplayer:1.11.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
-    // decoder audio tambahan (AC3, E-AC3, DTS, dll); versinya harus mengikuti versi media3
-    implementation 'io.put:media3-ffmpeg-decoder:1.11.1+1'
-    implementation 'androidx.media3:media3-ui:1.11.1'
-    implementation 'androidx.media3:media3-datasource-okhttp:1.11.1'
-    implementation 'androidx.media3:media3-container:1.11.1'
-    implementation 'androidx.media3:media3-common:1.11.1'
-    implementation 'androidx.media3:media3-datasource:1.11.1'
-    implementation 'androidx.media3:media3-extractor:1.11.1'
-    implementation 'androidx.media3:media3-inspector:1.11.1'
-    implementation 'androidx.core:core-ktx:1.16.0'
-    implementation 'androidx.webkit:webkit:1.16.0'
-    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
-    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'org.libtorrent4j:libtorrent4j:2.1.0-39'
-    implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'
+plugins {
+    id 'com.android.application' version '8.13.0' apply false
+    id 'org.jetbrains.kotlin.android' version '2.1.20' apply false
 }

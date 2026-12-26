@@ -117,6 +117,14 @@ class MainActivity : Activity() {
 
     private var torrentAt = 0L
 
+    /** Link magnet yang dikirim aplikasi lain (browser, pengelola file, chat). */
+    private fun openMagnet(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW || intent.data?.scheme != "magnet") return
+        val t = TorrentLink.parse(intent.dataString ?: return)
+        if (t != null) playTorrent(t)
+        else Toast.makeText(this, "Link magnet tidak bisa dibaca", Toast.LENGTH_LONG).show()
+    }
+
     /** Magnet terdeteksi: playerku langsung dibuka, mesin torrent jalan di sana. */
     private fun playTorrent(t: TorrentLink) {
         val now = System.currentTimeMillis()
@@ -187,6 +195,7 @@ class MainActivity : Activity() {
         window.decorView.post { browser.setNetLog(true) }
         browser.orientation = LinearLayout.VERTICAL
         fullscreen()
+        browser.onMagnetLink = { u -> TorrentLink.parse(u)?.let { playTorrent(it) } }
         browser.onPlayTap = { t, l, b, tap, u, th ->
             val torrent = if (tap) TorrentLink.parse(u) else null
             if (torrent != null) playTorrent(torrent)
@@ -273,8 +282,11 @@ class MainActivity : Activity() {
         apply()
         browser.setActive(true)
         browser.setUrlSource("link")
-        browser.setUrl(intent?.dataString ?: home)
+        browser.setUrl(intent?.dataString?.takeUnless { it.startsWith("magnet:") } ?: home)
         browser.applyProps()
+        // hanya saat dibuka baru, bukan saat activity dibuat ulang atau dari daftar aplikasi terbaru
+        if (state == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
+            window.decorView.post { openMagnet(intent) }
     }
 
     private fun apply() {
@@ -576,6 +588,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        openMagnet(intent)
         if (intent.getBooleanExtra(HlsDownloadService.EXTRA_OPEN_DOWNLOADS, false)) openDownloads()
     }
 
