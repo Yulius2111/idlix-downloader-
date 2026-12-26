@@ -25,19 +25,44 @@ object Art {
     var back: Bitmap? = null
     var onChange: (() -> Unit)? = null
     private var job: Job? = null
+    private val scope = MainScope()
+    // unduhan disimpan supaya prefetch dan loading memakai gambar yang sama
+    private val cache = LinkedHashMap<String, Deferred<Bitmap?>>()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun image(url: String): Deferred<Bitmap?> {
+        cache[url]?.let { d ->
+            if (!d.isCompleted || d.getCompleted() != null) return d
+        }
+        // ukuran asli TMDB terlalu besar, w1280 gambarnya sama
+        val d = scope.async { bitmap(url.replace("/t/p/original/", "/t/p/w1280/")) }
+        cache[url] = d
+        while (cache.size > 6) cache.remove(cache.keys.first())
+        return d
+    }
+
+    fun prefetch(logoUrl: String, backUrl: String) {
+        if (logoUrl.isNotBlank()) image(logoUrl)
+        if (backUrl.isNotBlank()) image(backUrl)
+    }
 
     fun load(name: String, logoUrl: String, backUrl: String) {
         job?.cancel()
         title = name; logo = null; back = null; onChange?.invoke()
-        job = MainScope().launch {
-            logo = bitmap(logoUrl)
-            back = bitmap(backUrl)?.takeIf { it.width > it.height }   // poster tegak tidak dipakai
-            onChange?.invoke()
-            if ((logo == null || back == null) && name.isNotBlank()) {
+        val pageLogo = image(logoUrl)
+        val pageBack = image(backUrl)
+        job = scope.launch {
+            // masing-masing tampil begitu selesai, tidak saling menunggu
+            launch { logo = pageLogo.await(); onChange?.invoke() }
+            launch { back = pageBack.await()?.takeIf { it.width > it.height }; onChange?.invoke() }
+        }.also { first ->
+            scope.launch {
+                first.join()
+                if (job !== first || (logo != null && back != null) || name.isBlank()) return@launch
                 val id = imdb(name) ?: return@launch
-                if (logo == null) logo = bitmap("https://images.metahub.space/logo/medium/$id/img")
-                if (back == null) back = bitmap("https://images.metahub.space/background/medium/$id/img")
-                onChange?.invoke()
+                val l = logo ?: image("https://images.metahub.space/logo/medium/$id/img").await()
+                val g = back ?: image("https://images.metahub.space/background/medium/$id/img").await()
+                if (job === first) { logo = l; back = g; onChange?.invoke() }
             }
         }
     }

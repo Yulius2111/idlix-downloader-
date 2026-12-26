@@ -85,7 +85,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
 
     // Event names are the property names; they must match Events(...) in MaglevEngineModule.
-    var onPlayTap: ((String, String, String) -> Unit)? = null
+    var onPlayTap: ((String, String, String, Boolean) -> Unit)? = null
     private val onPage by EventDispatcher<Map<String, Any?>>()
     private val onFound by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
@@ -1297,7 +1297,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         w.setOnScrollChangeListener { _, _, y, _, oy -> onScrollDelta?.invoke(y - oy, y) }
         installStreamSniff(w)
-        PlayTap.install(w) { t, l, b -> onPlayTap?.invoke(t, l, b) }
+        PlayTap.install(w) { t, l, b, tap -> onPlayTap?.invoke(t, l, b, tap) }
         applyGpcScript(w)
         installFileHook(w)
         netLogInstalled = false

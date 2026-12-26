@@ -125,7 +125,9 @@ class MainActivity : Activity() {
         browser = MaglevBrowserView(this, AppContext(this))
         window.decorView.post { browser.setNetLog(true) }
         browser.orientation = LinearLayout.VERTICAL
-        browser.onPlayTap = { t, l, b -> awaitLink(t, l, b) }
+        browser.onPlayTap = { t, l, b, tap ->
+            if (tap) awaitLink(t, l, b) else if (prefs.getBoolean("autoplay", false)) Art.prefetch(l, b)
+        }
         browser.onEvent = { name, data -> runOnUiThread { event(name, data as? Map<*, *>) } }
 
         address = EditText(this).apply {
