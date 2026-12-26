@@ -70,13 +70,14 @@ class MainActivity : Activity() {
 
     private var splash: LoadingSplash? = null
     private var waiting: kotlinx.coroutines.Job? = null
+    private var wanted = ""   // judul film yang sedang ditunggu
 
     /** Tombol Play di halaman diketuk: tampilkan loading, tunggu link master, lalu putar. */
-    private fun awaitLink(title: String, logo: String, back: String) {
+    private fun awaitLink(title: String, logo: String, back: String, url: String) {
         if (splash != null || !prefs.getBoolean("autoplay", false)) return
         val tappedAt = System.currentTimeMillis()
-        val wanted = guessSubtitle().title   // judul film saat diketuk
-        Art.load(title.ifBlank { wanted }, logo, back)
+        wanted = guessSubtitle("", url.ifBlank { curUrl }).title
+        Art.load(title.ifBlank { wanted.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } } }, logo, back)
         Art.begin(this)
         val s = LoadingSplash(this)
         splash = s
@@ -136,8 +137,13 @@ class MainActivity : Activity() {
         window.decorView.post { browser.setNetLog(true) }
         browser.orientation = LinearLayout.VERTICAL
         fullscreen()
-        browser.onPlayTap = { t, l, b, tap ->
-            if (tap) awaitLink(t, l, b) else if (prefs.getBoolean("autoplay", false)) Art.prefetch(l, b)
+        browser.onPlayTap = { t, l, b, tap, u ->
+            if (tap) awaitLink(t, l, b, u)
+            else if (prefs.getBoolean("autoplay", false)) {
+                Art.prefetch(l, b)
+                // loading dari "lanjutkan menonton" belum punya gambar: pakai gambar halaman begitu ada
+                if (splash != null && l.isNotBlank() && guessSubtitle("", u).title.equals(wanted, true)) Art.load(t, l, b)
+            }
         }
         browser.onEvent = { name, data -> runOnUiThread { event(name, data as? Map<*, *>) } }
 
