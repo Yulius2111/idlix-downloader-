@@ -34,7 +34,7 @@ object Art {
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
     private fun history(): List<Long> =
-        prefs?.getString("load_times", "").orEmpty().split(",").mapNotNull { it.toLongOrNull() }
+        prefs?.getString(historyKey, "").orEmpty().split(",").mapNotNull { it.toLongOrNull() }
 
     /** Rata-rata riwayat; dengan 5 data atau lebih, yang tercepat dan terlama dibuang. */
     private fun average(): Long {
@@ -43,7 +43,10 @@ object Art {
         return if (used.isEmpty()) DEFAULT_MS else used.sum() / used.size
     }
 
-    fun begin(c: Context) {
+    private var historyKey = "load_times"
+
+    fun begin(c: Context, torrent: Boolean = false) {
+        historyKey = if (torrent) "load_times_bt" else "load_times"
         prefs = c.applicationContext.getSharedPreferences("shell", Context.MODE_PRIVATE)
         expected = average()
         startAt = now(); doneAt = 0L
@@ -54,8 +57,8 @@ object Art {
         if (startAt == 0L || doneAt != 0L) return
         doneFrom = progress()
         doneAt = now()
-        val took = (doneAt - startAt).coerceIn(1_000L, 45_000L)
-        prefs?.edit()?.putString("load_times", (history() + took).takeLast(10).joinToString(","))?.apply()
+        val took = (doneAt - startAt).coerceIn(1_000L, 120_000L)
+        prefs?.edit()?.putString(historyKey, (history() + took).takeLast(10).joinToString(","))?.apply()
     }
 
     fun progress(): Float {

@@ -115,6 +115,29 @@ class MainActivity : Activity() {
         if (splash == null) browser.setMuted(false)
     }
 
+    private var torrentAt = 0L
+
+    /** Magnet terdeteksi: playerku langsung dibuka, mesin torrent jalan di sana. */
+    private fun playTorrent(t: TorrentLink) {
+        val now = System.currentTimeMillis()
+        if (now - torrentAt < 1500) return
+        torrentAt = now
+        browser.setMuted(true)
+        browser.holdMedia()
+        if (t.fromStremio) browser.goBack()   // halaman Stremio kembali ke daftar stream
+        startActivity(Intent(this, PlayerActivity::class.java)
+            .putExtra("art", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra("magnet", t.magnet)
+            .putExtra("fileIdx", t.fileIdx)
+            .putExtra("release", t.name)
+            .putExtra("imdb", t.imdb)
+            .putExtra("type", t.type)
+            .putExtra("season", t.season)
+            .putExtra("episode", t.episode))
+        @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+    }
+
     private fun closeSplash() {
         waiting?.cancel()
         val s = splash ?: return
@@ -165,7 +188,10 @@ class MainActivity : Activity() {
         browser.orientation = LinearLayout.VERTICAL
         fullscreen()
         browser.onPlayTap = { t, l, b, tap, u, th ->
-            if (tap) awaitLink(t, l, b, u, th)
+            val torrent = if (tap) TorrentLink.parse(u) else null
+            if (torrent != null) playTorrent(torrent)
+            else if (tap && (u.startsWith("magnet:") || "#/player/" in u)) Unit   // trailer dan link biasa: biarkan web
+            else if (tap) awaitLink(t, l, b, u, th)
             else if (prefs.getBoolean("autoplay", false)) {
                 Art.prefetch(l, b)
                 // loading dari "lanjutkan menonton" belum punya gambar: pakai gambar halaman begitu ada

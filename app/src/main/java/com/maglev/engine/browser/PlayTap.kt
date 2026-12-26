@@ -31,6 +31,24 @@ object PlayTap {
     MaglevPlayTap.postMessage(JSON.stringify({tap: true, url: url, title: '', logo: '', back: '', thumb: thumb || ''}));
   }
   // kirim lebih awal supaya gambar sudah diunduh sebelum Play diketuk
+  // Stremio: data torrent ada di alamat #/player/...; link magnet biasa ditangkap saat diketuk
+  var torrent = '';
+  function stremio(){
+    var h = location.hash;
+    if (h.indexOf('#/player/') !== 0) { torrent = ''; return; }
+    if (h === torrent) return;
+    torrent = h;
+    MaglevPlayTap.postMessage(JSON.stringify({tap: true, url: location.href, title: '', logo: '', back: '', thumb: ''}));
+  }
+  window.addEventListener('hashchange', stremio);
+  window.addEventListener('popstate', stremio);
+  setInterval(stremio, 500);   // kalau situs ganti alamat tanpa hashchange
+  document.addEventListener('click', function(e){
+    var a = e.isTrusted && e.target.closest && e.target.closest('a[href^="magnet:"]');
+    if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    MaglevPlayTap.postMessage(JSON.stringify({tap: true, url: a.href, title: '', logo: '', back: '', thumb: ''}));
+  }, true);
   var last = '', timer = 0;
   new MutationObserver(function(){
     if (auto.test(location.search)) start(location.href, location.pathname);

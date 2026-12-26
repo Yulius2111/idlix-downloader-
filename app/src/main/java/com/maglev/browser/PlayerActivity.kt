@@ -22,6 +22,7 @@ import com.maglev.hls.Variant
 import androidx.media3.common.Player
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -132,6 +133,15 @@ class PlayerActivity : Activity() {
             topMargin = dp(16); rightMargin = dp(24)
         })
         val swipe = SwipeControls(this, root)
+        val magnet = intent.getStringExtra("magnet")
+        val imdb = intent.getStringExtra("imdb").orEmpty()
+        if (magnet != null) {
+            val art = "https://images.metahub.space"
+            Art.load(intent.getStringExtra("release").orEmpty(),
+                if (imdb.isEmpty()) "" else "$art/logo/medium/$imdb/img",
+                if (imdb.isEmpty()) "" else "$art/background/medium/$imdb/img")
+            Art.begin(this, torrent = true)
+        }
         val splash = if (intent.getBooleanExtra("art", false)) LoadingSplash(this) else null
         splash?.let { root.addView(it, FrameLayout.LayoutParams(-1, -1)); this.splash = it }
         setContentView(root)
@@ -156,6 +166,7 @@ class PlayerActivity : Activity() {
         view.setShowPreviousButton(false); view.setShowNextButton(false)
         view.hideController()
 
+        if (magnet != null) { startTorrent(magnet, imdb, root); return }
         url = intent.getStringExtra("url") ?: return finish()
         title = intent.getStringExtra("title").orEmpty()
         season = intent.getIntExtra("season", -1).takeIf { it >= 0 }
@@ -180,10 +191,54 @@ class PlayerActivity : Activity() {
             quality = listOf(720, 1080).firstOrNull { it in ada } ?: ada.minByOrNull { kotlin.math.abs(it - 720) } ?: 0
             launch { while (isActive) { hls.tokens.tick(url); delay(30_000) } }   // juga saat pause
             val http = OkHttpDataSource.Factory(hls.client).setDefaultRequestProperties(headers)
-            val p = ExoPlayer.Builder(this@PlayerActivity)
+            attach(DefaultMediaSourceFactory(QualityDataSource.Factory(DefaultDataSource.Factory(this@PlayerActivity, http), url) { quality }))
+        }
+        autoSubtitle()
+    }
+
+    private var isTorrent = false
+    private var status: TextView? = null
+
+    /** Jalankan mesin torrent, tampilkan jumlah peer di bawah loading, lalu putar dari server lokal. */
+    private fun startTorrent(magnet: String, imdb: String, root: FrameLayout) {
+        isTorrent = true
+        val kind = intent.getStringExtra("type").orEmpty()
+        season = intent.getIntExtra("season", -1).takeIf { it >= 0 }
+        episode = intent.getIntExtra("episode", -1).takeIf { it >= 0 }
+        val info = TextView(this).apply {
+            setTextColor(0xCCFFFFFF.toInt()); textSize = 13f; gravity = Gravity.CENTER
+            text = "Mencari peer..."
+        }
+        status = info
+        root.addView(info, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = dp(28) })
+        scope.launch {
+            while (isActive && status != null) {
+                delay(1000)
+                TorrentEngine.status()?.let { info.text = it }
+            }
+        }
+        // judul dan tahun untuk subtitle
+        scope.launch {
+            val meta = withContext(Dispatchers.IO) { TorrentLink.meta(kind, imdb) }
+            if (meta != null) { title = meta.first; year = meta.second }
+            autoSubtitle()
+        }
+        scope.launch {
+            val r = TorrentEngine.start(this@PlayerActivity, magnet, intent.getIntExtra("fileIdx", -1))
+            if (r.url == null) { status = null; info.text = r.error; hideSplash(); toast("Torrent gagal: ${r.error}"); return@launch }
+            url = r.url
+            val http = DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(mapOf("Authorization" to r.authorization))
+                .setConnectTimeoutMs(30_000).setReadTimeoutMs(60_000)
+            attach(DefaultMediaSourceFactory(DefaultDataSource.Factory(this@PlayerActivity, http)))
+        }
+    }
+
+    private fun attach(sources: DefaultMediaSourceFactory) {
+            val p = ExoPlayer.Builder(this)
                 // cadangan 2 menit supaya pergantian token tidak terasa
                 .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1500, 3000).build())
-                .setMediaSourceFactory(DefaultMediaSourceFactory(QualityDataSource.Factory(DefaultDataSource.Factory(this@PlayerActivity, http), url) { quality })).build()
+                .setMediaSourceFactory(sources).build()
             player = p
             view.player = p
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -200,6 +255,7 @@ class PlayerActivity : Activity() {
                 }
 
                 private fun reveal() {
+                    status?.let { s -> (s.parent as? FrameLayout)?.removeView(s); status = null }
                     if (this@PlayerActivity.splash != null) { Art.played(); hideSplash(true) }
                 }
 
@@ -232,11 +288,10 @@ class PlayerActivity : Activity() {
             p.setMediaItem(buildItem())
             p.prepare()
             p.play()
-        }
-        autoSubtitle()
     }
 
-    private fun buildItem(): MediaItem = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8)
+    private fun buildItem(): MediaItem = MediaItem.Builder().setUri(url)
+        .setMimeType(if (isTorrent) null else MimeTypes.APPLICATION_M3U8)   // torrent: format dibaca dari isi file
         .setSubtitleConfigurations(listOfNotNull(chosen) + pageSubs).build()
 
     /** Cari subtitle English di Stremio, pasang otomatis, dan kasih tahu lewat toast. */
@@ -348,6 +403,7 @@ class PlayerActivity : Activity() {
         taps.cancel()
         picker?.dismiss()
         player?.release()
+        if (isTorrent) TorrentEngine.stop()
         super.onDestroy()
     }
 }
