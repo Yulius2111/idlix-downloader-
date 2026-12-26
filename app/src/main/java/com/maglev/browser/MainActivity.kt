@@ -104,13 +104,25 @@ class MainActivity : Activity() {
         (s.parent as? android.view.ViewGroup)?.removeView(s)
         splash = null
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        fullscreen(false)
+        fullscreen()
     }
 
+    /** Sembunyikan status bar dan navigasi, termasuk area kamera. [force] untuk layar loading. */
     @Suppress("DEPRECATION")
-    private fun fullscreen(on: Boolean) {
+    private fun fullscreen(force: Boolean = false) {
+        val on = force || prefs.getBoolean("full", true)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (on) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        }
         window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+    }
+
+    // bar sistem muncul lagi setelah dialog atau keyboard, jadi disembunyikan ulang
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) fullscreen(splash != null)
     }
 
     override fun onResume() { super.onResume(); browser.setActive(true) }
@@ -125,6 +137,7 @@ class MainActivity : Activity() {
         browser = MaglevBrowserView(this, AppContext(this))
         window.decorView.post { browser.setNetLog(true) }
         browser.orientation = LinearLayout.VERTICAL
+        fullscreen()
         browser.onPlayTap = { t, l, b, tap ->
             if (tap) awaitLink(t, l, b) else if (prefs.getBoolean("autoplay", false)) Art.prefetch(l, b)
         }
@@ -628,6 +641,7 @@ class MainActivity : Activity() {
         }
         toggle(section("Eksperimen"), "Scanner HTML", inspector.enabled) { inspector.enabled = it; menu.setScanner(it) }
 
+        toggle(section("Tampilan"), "Layar penuh", prefs.getBoolean("full", true)) { prefs.edit().putBoolean("full", it).apply(); fullscreen() }
         toggle(section("Pemutar"), "Autoplay", prefs.getBoolean("autoplay", false)) { prefs.edit().putBoolean("autoplay", it).apply() }
 
         val page = section("Halaman Home (kosong = bawaan)")
