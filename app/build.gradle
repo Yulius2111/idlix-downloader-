@@ -2,7 +2,7 @@ plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 android {
     namespace 'com.maglev.browser'
     compileSdk 36
-    defaultConfig { applicationId 'com.maglev.browser'; minSdk 24; targetSdk 34; versionCode 6; versionName "5.0"; ndk { abiFilters "arm64-v8a" } }
+    defaultConfig { applicationId 'com.maglev.browser'; minSdk 26; targetSdk 34; versionCode 6; versionName "5.0"; ndk { abiFilters "arm64-v8a" } }
     signingConfigs { test { storeFile rootProject.file('maglev-test.jks'); storePassword 'maglev-test'; keyAlias 'maglev-test'; keyPassword 'maglev-test' } }
     buildTypes { release { signingConfig signingConfigs.test } }
     packaging { jniLibs { useLegacyPackaging true } }
