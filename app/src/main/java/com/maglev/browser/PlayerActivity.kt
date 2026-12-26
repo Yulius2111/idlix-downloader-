@@ -65,9 +65,10 @@ class PlayerActivity : Activity() {
     private lateinit var view: PlayerView
     private var splash: View? = null
 
-    private fun hideSplash() {
-        splash?.let { (it.parent as? FrameLayout)?.removeView(it) }
+    private fun hideSplash(filled: Boolean = false) {
+        val s = splash ?: return
         splash = null
+        s.animate().alpha(0f).setStartDelay(if (filled) Art.FINISH_MS else 0L).setDuration(220).withEndAction { (s.parent as? FrameLayout)?.removeView(s) }.start()
     }
     private lateinit var overlay: CaptionOverlay
     private lateinit var taps: TapGestures
@@ -96,6 +97,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun immersive() {
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
@@ -117,7 +119,9 @@ class PlayerActivity : Activity() {
         overlay = CaptionOverlay(this, WordHistory(this), { player?.pause() }, { player?.play() }).also { it.attach(root) }
         // video mengisi sampai area kamera/notch (tanpa garis hitam di kiri)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
         }
         settings = PlayerSettings(this, overlay, { setFill(it) }, { changeSubtitle() },
             { Triple(heights(), quality, playingHeight()) }, { switchQuality(it) }) { open ->
@@ -146,6 +150,7 @@ class PlayerActivity : Activity() {
             { back -> previousSubtitle(back) }, swipe)
         taps.attach(view)
         view.controllerAutoShow = false
+        view.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)   // indikator saat buffering
         view.controllerShowTimeoutMs = 0
         view.setShowRewindButton(false); view.setShowFastForwardButton(false)
         view.setShowPreviousButton(false); view.setShowNextButton(false)
@@ -186,7 +191,16 @@ class PlayerActivity : Activity() {
                 .setSelectUndeterminedTextLanguage(true).build()
             p.addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
-                    if (splash != null) { Art.played(); hideSplash() }
+                    reveal()
+                }
+
+                // cadangan kalau sinyal gambar pertama tidak datang: video sudah jalan, loading harus hilang
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) reveal()
+                }
+
+                private fun reveal() {
+                    if (this@PlayerActivity.splash != null) { Art.played(); hideSplash(true) }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
@@ -320,6 +334,11 @@ class PlayerActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (overlay.popupOpen) overlay.closePopup(true) else super.onBackPressed()
+    }
+
+    override fun finish() {
+        super.finish()
+        @Suppress("DEPRECATION") overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     override fun onStop() { player?.pause(); super.onStop() }

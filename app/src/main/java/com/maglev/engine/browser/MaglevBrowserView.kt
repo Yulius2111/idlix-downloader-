@@ -731,6 +731,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         promise.resolve(null)
     }
 
+    /** Bisukan seluruh halaman, termasuk player di dalam iframe. */
+    fun setMuted(muted: Boolean) {
+        if (destroyed || !WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)) return
+        androidx.webkit.WebViewCompat.setAudioMuted(webView, muted)
+    }
+
     fun setActive(value: Boolean) {
         if (value == active) return
         active = value

@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var menu: AssistantMenu
     private val probed = HashSet<String>()
     private val masterUrls = HashSet<String>()
+    private val probeFails = HashMap<String, Int>()
     private lateinit var star: TextView
     private val prefs by lazy { getSharedPreferences("shell", MODE_PRIVATE) }
     private var canBack = false
@@ -84,17 +85,34 @@ class MainActivity : Activity() {
         addContentView(s, FrameLayout.LayoutParams(-1, -1))
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         fullscreen(true)
+        browser.setMuted(true)   // suara player web tidak boleh terdengar di balik loading
         waiting = uiScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(500)
-                // hanya link yang terlihat setelah ketukan dan judulnya sama; link lama tidak dipakai
-                val item = browser.foundSince(tappedAt).lastOrNull {
-                    it.url in masterUrls &&
-                        guessSubtitle(it.pageTitle.ifBlank { curTitle }, it.pageUrl.ifBlank { curUrl }).title.equals(wanted, true)
+                refreshFound()
+                val age = System.currentTimeMillis() - tappedAt
+                fun sameFilm(it: FoundItem) =
+                    guessSubtitle(it.pageTitle.ifBlank { curTitle }, it.pageUrl.ifBlank { curUrl }).title.equals(wanted, true)
+                val masters = browser.foundItems().filter { it.url in masterUrls }
+                val fresh = browser.foundSince(tappedAt).filter { it.url in masterUrls }
+                // urutan: link baru berjudul sama; 8 dtk: link halaman ini yang sudah ada; 12 dtk: link baru apa pun
+                val item = fresh.lastOrNull(::sameFilm)
+                    ?: (if (age > 8_000) masters.lastOrNull(::sameFilm) else null)
+                    ?: (if (age > 12_000) fresh.lastOrNull() else null)
+                if (item != null) { play(item); break }
+                if (age > 45_000) {
+                    closeSplash()
+                    Toast.makeText(this@MainActivity, "Link video tidak terdeteksi, coba ketuk Play lagi", Toast.LENGTH_LONG).show()
+                    break
                 }
-                if (item != null) { Art.linkFound(); play(item); break }
             }
         }
+    }
+
+    // suara web dibuka lagi begitu halaman disentuh
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (splash == null) browser.setMuted(false)
     }
 
     private fun closeSplash() {
@@ -111,11 +129,20 @@ class MainActivity : Activity() {
     private fun fullscreen(force: Boolean = false) {
         val on = force || prefs.getBoolean("full", true)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
-            layoutInDisplayCutoutMode = if (on) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            layoutInDisplayCutoutMode = when {
+                !on -> android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                Build.VERSION.SDK_INT >= 30 -> android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else -> android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            rotationAnimation = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
         }
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(!on)
         window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE else 0
     }
 
     // bar sistem muncul lagi setelah dialog atau keyboard, jadi disembunyikan ulang
@@ -179,6 +206,11 @@ class MainActivity : Activity() {
         setContentView(FrameLayout(this).apply {
             addView(column, FrameLayout.LayoutParams(-1, -1))
             addView(menu, FrameLayout.LayoutParams(-1, -1))
+            // layar penuh: keyboard tetap tidak menutupi isi
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+                v.setPadding(0, 0, 0, insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom)
+                insets
+            }
         })
 
         inspector = Inspector(this, prefs, browser, column)
@@ -245,7 +277,7 @@ class MainActivity : Activity() {
 
     // ---- File terdeteksi + unduhan HLS ----
     private fun refreshFound() {
-        val hlsItems = browser.foundItems().filter { it.stream == "hls" }.take(12)
+        val hlsItems = browser.foundItems().filter { it.stream == "hls" }.takeLast(12)   // yang terbaru
         menu.setMaster(hlsItems.any { it.url in masterUrls })
         for (item in hlsItems) {
             if (!probed.add(item.url)) continue
@@ -258,7 +290,10 @@ class MainActivity : Activity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // gagal dibaca: tombol tetap putih
+                    // gagal dibaca: coba lagi nanti, paling banyak 3 kali
+                    val n = (probeFails[item.url] ?: 0) + 1
+                    probeFails[item.url] = n
+                    if (n < 3) { kotlinx.coroutines.delay(1500); probed.remove(item.url) }
                 }
             }
         }
@@ -275,6 +310,7 @@ class MainActivity : Activity() {
                 val headers = hls.probe(item.url, headerCandidates(item)).headers
                 hls.tokens.register(item.url, item.pageUrl.ifBlank { curUrl }, headers)
                 val g = guessSubtitle(item.pageTitle.ifBlank { curTitle }, item.pageUrl.ifBlank { curUrl })
+                browser.setMuted(true)
                 browser.setActive(false)   // suara player web dimatikan
                 startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
                     .putExtra("art", chosen != null)

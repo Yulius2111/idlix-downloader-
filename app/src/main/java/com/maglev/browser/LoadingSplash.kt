@@ -1,8 +1,5 @@
 package com.maglev.browser
 
-import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -26,40 +23,52 @@ object Art {
     var onChange: (() -> Unit)? = null
     private var job: Job? = null
 
-    // progres: perkiraan dari rata-rata waktu sebelumnya, dipatok oleh kejadian nyata
+    // progres: satu kurva mulus, lamanya = rata-rata dari ketuk sampai video benar-benar jalan
     private var prefs: android.content.SharedPreferences? = null
-    private var stageAt = 0L
-    private var from = 0f
-    private var to = 0.8f
-    private var key = "t_link"
-    private var shown = 0f
+    private var startAt = 0L
+    private var doneAt = 0L
+    private var doneFrom = 0f
+    private var expected = DEFAULT_MS
 
     private fun now() = android.os.SystemClock.elapsedRealtime()
 
+    private fun history(): List<Long> =
+        prefs?.getString("load_times", "").orEmpty().split(",").mapNotNull { it.toLongOrNull() }
+
+    /** Rata-rata riwayat; dengan 5 data atau lebih, yang tercepat dan terlama dibuang. */
+    private fun average(): Long {
+        val h = history().sorted()
+        val used = if (h.size >= 5) h.subList(1, h.size - 1) else h
+        return if (used.isEmpty()) DEFAULT_MS else used.sum() / used.size
+    }
+
     fun begin(c: Context) {
         prefs = c.applicationContext.getSharedPreferences("shell", Context.MODE_PRIVATE)
-        stageAt = now(); from = 0f; to = 0.8f; key = "t_link"; shown = 0f
+        expected = average()
+        startAt = now(); doneAt = 0L
     }
 
-    private fun average() = prefs?.getLong(key, if (key == "t_link") 12000L else 3000L) ?: 8000L
-
-    private fun remember() {
-        val took = now() - stageAt
-        prefs?.edit()?.putLong(key, (average() * 2 + took) / 3)?.apply()
+    /** Video sudah jalan: simpan lamanya (10 terakhir) lalu isi bar sampai penuh. */
+    fun played() {
+        if (startAt == 0L || doneAt != 0L) return
+        doneFrom = progress()
+        doneAt = now()
+        val took = (doneAt - startAt).coerceIn(1_000L, 45_000L)
+        prefs?.edit()?.putString("load_times", (history() + took).takeLast(10).joinToString(","))?.apply()
     }
-
-    /** Link sudah ditemukan: lanjut ke tahap menunggu gambar pertama. */
-    fun linkFound() { remember(); stageAt = now(); from = maxOf(shown, 0.8f); to = 1f; key = "t_play" }
-
-    fun played() = remember()
 
     fun progress(): Float {
-        val x = (now() - stageAt).toFloat() / average().coerceAtLeast(500L)
-        // lurus sampai 90% dari tahap ini, lalu melambat supaya tidak pernah penuh sebelum waktunya
-        val part = if (x < 0.9f) x else 0.9f + 0.09f * (1f - 1f / (1f + (x - 0.9f)))
-        shown = maxOf(shown, from + (to - from) * part)
-        return shown
+        if (doneAt != 0L) {
+            val t = ((now() - doneAt) / FINISH_MS.toFloat()).coerceIn(0f, 1f)
+            return doneFrom + (1f - doneFrom) * t
+        }
+        // lurus sampai 80%, lalu melambat halus (tanpa patahan) dan tidak pernah penuh sebelum video jalan
+        val x = (now() - startAt).toFloat() / expected
+        return if (x <= 0.8f) x else 0.8f + 0.19f * (1f - kotlin.math.exp(-(x - 0.8f) / 0.19f))
     }
+
+    const val FINISH_MS = 250L
+    private const val DEFAULT_MS = 10_000L
     private val scope = MainScope()
     // unduhan disimpan supaya prefetch dan loading memakai gambar yang sama
     private val cache = LinkedHashMap<String, Deferred<Bitmap?>>()
@@ -83,13 +92,15 @@ object Art {
 
     fun load(name: String, logoUrl: String, backUrl: String) {
         job?.cancel()
-        title = name; logo = null; back = null; onChange?.invoke()
+        // film yang sama: gambar lama dipertahankan supaya tidak kedip
+        if (!name.equals(title, true)) { logo = null; back = null }
+        title = name; onChange?.invoke()
         val pageLogo = image(logoUrl)
         val pageBack = image(backUrl)
         job = scope.launch {
             // masing-masing tampil begitu selesai, tidak saling menunggu
-            launch { logo = pageLogo.await(); onChange?.invoke() }
-            launch { back = pageBack.await()?.takeIf { it.width > it.height }; onChange?.invoke() }
+            launch { pageLogo.await()?.let { logo = it; onChange?.invoke() } }
+            launch { pageBack.await()?.takeIf { it.width > it.height }?.let { back = it; onChange?.invoke() } }
         }.also { first ->
             scope.launch {
                 first.join()
@@ -132,40 +143,69 @@ object Art {
     }
 }
 
-/** Layar loading: background digelapkan, logo berdenyut. */
+/** Layar loading: background digelapkan, logo bernapas pelan. */
 class LoadingSplash(c: Context) : FrameLayout(c) {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private val under = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val back = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val logo = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER; alpha = 0.25f }
     private val fill = ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-    private val tick = object : Runnable {
-        override fun run() { fill.setImageLevel((Art.progress() * 10000).toInt()); postDelayed(this, 40) }
-    }
     private val name = TextView(c).apply { setTextColor(Color.WHITE); textSize = 28f; gravity = Gravity.CENTER }
     private val center = FrameLayout(c).apply { addView(logo, LayoutParams(-1, -1)); addView(fill, LayoutParams(-1, -1)); addView(name, LayoutParams(-1, -1)) }
-    private val pulse = ObjectAnimator.ofPropertyValuesHolder(center,
-        PropertyValuesHolder.ofFloat(View.SCALE_X, 0.9f, 1.08f), PropertyValuesHolder.ofFloat(View.SCALE_Y, 0.9f, 1.08f)
-    ).apply { duration = 900; repeatCount = ValueAnimator.INFINITE; repeatMode = ValueAnimator.REVERSE }
+    private var shownBack: Bitmap? = null
+    private var shownLogo: Bitmap? = null
+    private var fade = false   // gambar yang sudah ada saat dipasang tampil langsung
+
+    private val tick = object : Runnable {
+        override fun run() {
+            fill.setImageLevel((Art.progress() * 10000).toInt())
+            // fase dari jam sistem: loading di browser dan di playerku selalu seukuran, jadi tidak meloncat
+            val phase = (android.os.SystemClock.uptimeMillis() % PERIOD) / PERIOD.toFloat()
+            val s = 1f + 0.025f * kotlin.math.sin(phase * 2f * Math.PI.toFloat())
+            center.scaleX = s; center.scaleY = s
+            postOnAnimation(this)
+        }
+    }
 
     init {
         setBackgroundColor(Color.BLACK)
         isClickable = true
+        addView(under, LayoutParams(-1, -1))
         addView(back, LayoutParams(-1, -1))
         addView(View(c).apply { setBackgroundColor(0x66000000) }, LayoutParams(-1, -1))
         addView(center, LayoutParams(dp(320), dp(130), Gravity.CENTER))
     }
 
+    private fun fadeIn(v: View) { v.alpha = 0f; v.animate().alpha(1f).setDuration(250).start() }
+
     private fun refresh() {
-        back.setImageBitmap(Art.back)
-        logo.setImageBitmap(Art.logo)
-        fill.setImageDrawable(Art.logo?.let {
-            android.graphics.drawable.ClipDrawable(android.graphics.drawable.BitmapDrawable(resources, it),
-                Gravity.LEFT, android.graphics.drawable.ClipDrawable.HORIZONTAL)
-        })
+        val b = Art.back
+        if (b !== shownBack) {
+            under.setImageBitmap(if (b == null) null else shownBack)
+            back.setImageBitmap(b)
+            shownBack = b
+            if (fade && b != null) fadeIn(back)
+        }
+        val l = Art.logo
+        if (l !== shownLogo) {
+            shownLogo = l
+            logo.setImageBitmap(l)
+            fill.setImageDrawable(l?.let {
+                android.graphics.drawable.ClipDrawable(android.graphics.drawable.BitmapDrawable(resources, it),
+                    Gravity.LEFT, android.graphics.drawable.ClipDrawable.HORIZONTAL)
+            })
+            if (fade && l != null) fadeIn(center)
+        }
         fill.setImageLevel((Art.progress() * 10000).toInt())
-        name.text = if (Art.logo == null) Art.title else ""
+        name.text = if (l == null) Art.title else ""
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); Art.onChange = { refresh() }; refresh(); pulse.start(); post(tick) }
-    override fun onDetachedFromWindow() { removeCallbacks(tick); pulse.cancel(); super.onDetachedFromWindow() }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Art.onChange = { refresh() }; refresh(); fade = true; post(tick)
+    }
+
+    override fun onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow() }
+
+    private companion object { const val PERIOD = 3600L }
 }
