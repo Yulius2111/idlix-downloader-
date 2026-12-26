@@ -816,7 +816,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (splash != null) closeSplash() else if (menu.isOpen) menu.close() else if (canBack) browser.goBack() else super.onBackPressed()
+        if (splash != null) closeSplash() else if (menu.isOpen) menu.close() else if (!canBack || !browser.goBack()) super.onBackPressed()
     }
 
     private companion object {

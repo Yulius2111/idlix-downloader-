@@ -197,6 +197,8 @@ class PlayerActivity : Activity() {
     }
 
     private var isTorrent = false
+    @Volatile private var readAt = 0L
+    private val readBytes = java.util.concurrent.atomic.AtomicLong()
     private var status: TextView? = null
 
     /** Jalankan mesin torrent, tampilkan jumlah peer di bawah loading, lalu putar dari server lokal. */
@@ -214,7 +216,11 @@ class PlayerActivity : Activity() {
         scope.launch {
             while (isActive && status != null) {
                 delay(1000)
-                TorrentEngine.status()?.let { info.text = it }
+                TorrentEngine.status()?.let {
+                    val p = player
+                    info.text = if (p == null) it else
+                        "$it\ndibaca ${readBytes.get() shr 10} KB  •  posisi ${readAt shr 20} MB  •  status ${p.playbackState}  •  buffer ${p.totalBufferedDuration / 1000} dtk"
+                }
             }
         }
         // judul dan tahun untuk subtitle
@@ -230,6 +236,12 @@ class PlayerActivity : Activity() {
             val http = DefaultHttpDataSource.Factory()
                 .setDefaultRequestProperties(mapOf("Authorization" to r.authorization))
                 .setConnectTimeoutMs(30_000).setReadTimeoutMs(60_000)
+                .setTransferListener(object : androidx.media3.datasource.TransferListener {
+                    override fun onTransferInitializing(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) {}
+                    override fun onTransferStart(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) { readAt = d.position }
+                    override fun onBytesTransferred(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean, bytes: Int) { readBytes.addAndGet(bytes.toLong()) }
+                    override fun onTransferEnd(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) {}
+                })
             attach(DefaultMediaSourceFactory(DefaultDataSource.Factory(this@PlayerActivity, http)))
         }
     }

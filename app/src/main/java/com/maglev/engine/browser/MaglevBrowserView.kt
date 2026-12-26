@@ -344,6 +344,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val pullTriggerPx = PULL_TRIGGER_DP * density
     // A text selection or the find bar is active, so a downward drag must not reload. Main thread.
     private var selectionHold = false
+    // sentuhan mulai di daftar yang tergulir di dalam halaman (mis. Stremio): jangan reload
+    private var innerScrolled = false
     private var findActive = false
     // One reload from start to end: `start` is sent once and `end` once per start. Main thread.
     private var reloadActive = false
@@ -365,7 +367,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // A pull that could not reload (no page and no address) must not leave the layout refreshing.
             if (!reloadActive) refresh.isRefreshing = false
         }
-        refresh.setOnChildScrollUpCallback { _, _ -> selectionHold || findActive || webView.canScrollVertically(-1) }
+        refresh.setOnChildScrollUpCallback { _, _ -> selectionHold || innerScrolled || findActive || webView.canScrollVertically(-1) }
         // Dark-theme defaults (surfaceRaised disc, lime arc) until the refreshBackground / refreshColor props arrive.
         refresh.setProgressBackgroundColorSchemeColor(DEFAULT_REFRESH_DISC)
         refresh.setColorSchemeColors(DEFAULT_REFRESH_ARC)
@@ -864,21 +866,33 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (urlFromLink) loadFromLink(url) else loadTyped(url)
     }
 
-    fun goBack() {
-        if (destroyed) return
+    /** Halaman yang langsung menyalakan player begitu dibuka. */
+    private fun isPlayerPage(url: String?) =
+        url != null && (PLAYER_QUERY.containsMatchIn(url) || "#/player/" in url)
+
+    private val PLAYER_QUERY = Regex("[?&]play=1(&|#|$)")
+
+    /** false = tidak ada halaman selain player di belakang. */
+    fun goBack(): Boolean {
+        if (destroyed) return false
         startToken++
         // Back leaves fullscreen first (onPage.canGoBack is true while a video is fullscreen).
         if (customView != null) {
             exitFullscreen()
-            return
+            return true
         }
-        if (!webView.canGoBack()) return
-        cancelUpgrade()
+        if (!webView.canGoBack()) return false
         // Back steps over entries the page added without a tap, to the last one the user made.
         val backForward = webView.copyBackForwardList()
-        val steps = BackRules.steps(history.flags(), backForward.currentIndex)
-        navigationUrl = backForward.getItemAtIndex(backForward.currentIndex - steps)?.url
+        var target = backForward.currentIndex - BackRules.steps(history.flags(), backForward.currentIndex)
+        // Halaman player dilompati, supaya Back tidak menyalakan player lagi.
+        while (target >= 0 && isPlayerPage(backForward.getItemAtIndex(target).url)) target--
+        if (target < 0) return false
+        val steps = backForward.currentIndex - target
+        cancelUpgrade()
+        navigationUrl = backForward.getItemAtIndex(target)?.url
         if (steps > 1) webView.goBackOrForward(-steps) else webView.goBack()
+        return true
     }
 
     fun goForward() {
@@ -1309,6 +1323,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         w.setOnScrollChangeListener { _, _, y, _, oy -> onScrollDelta?.invoke(y - oy, y) }
         installStreamSniff(w)
         PlayTap.install(w) { t, l, b, tap, u, th -> onPlayTap?.invoke(t, l, b, tap, u, th) }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addWebMessageListener(w, "MaglevScroll", setOf("*")) { _, m, _, _, _ -> innerScrolled = m.data == "1" }
+            WebViewCompat.addDocumentStartJavaScript(w, """
+                (function(){
+                  addEventListener('touchstart', function(e){
+                    var s = e.composedPath().some(function(n){ return n.scrollTop > 0; });
+                    MaglevScroll.postMessage(s ? '1' : '0');
+                  }, {capture: true, passive: true});
+                })();
+            """, setOf("*"))
+        }
         applyGpcScript(w)
         installFileHook(w)
         netLogInstalled = false
