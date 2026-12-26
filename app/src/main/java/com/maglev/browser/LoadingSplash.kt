@@ -23,6 +23,7 @@ object Art {
     var onChange: (() -> Unit)? = null
     private var job: Job? = null
     private var full = false   // background asli sudah ada (bukan thumbnail sementara)
+    private var lastThumb = ""
 
     // progres: satu kurva mulus, lamanya = rata-rata dari ketuk sampai video benar-benar jalan
     private var prefs: android.content.SharedPreferences? = null
@@ -72,6 +73,7 @@ object Art {
     }
 
     const val FINISH_MS = 250L
+    private const val FALLBACK_WAIT_MS = 4_000L
     private const val DEFAULT_MS = 10_000L
     private val scope = MainScope()
     // unduhan disimpan supaya prefetch dan loading memakai gambar yang sama
@@ -94,22 +96,27 @@ object Art {
         if (backUrl.isNotBlank()) image(backUrl)
     }
 
-    fun load(name: String, logoUrl: String, backUrl: String, thumbUrl: String = "") {
+    /** [keep] = true: film yang sama walau tulisan judulnya beda, gambar yang sudah tampil tidak dikosongkan. */
+    fun load(name: String, logoUrl: String, backUrl: String, thumbUrl: String = "", keep: Boolean = false) {
         job?.cancel()
         // film yang sama: gambar lama dipertahankan supaya tidak kedip
-        if (!name.equals(title, true)) { logo = null; back = null; full = false }
+        if (!keep && !name.equals(title, true)) { logo = null; back = null; full = false }
+        if (!keep) lastThumb = thumbUrl
         title = name; onChange?.invoke()
         val pageLogo = image(logoUrl)
         val pageBack = image(backUrl)
-        val thumb = if (thumbUrl.isBlank()) null else image(thumbUrl)
+        val thumb = if (lastThumb.isBlank()) null else image(lastThumb)
+        val locked = keep && full   // background asli sudah tampil: jangan diganti lagi
         job = scope.launch {
             launch { thumb?.await()?.let { if (!full && back == null) { back = it; onChange?.invoke() } } }
             // masing-masing tampil begitu selesai, tidak saling menunggu
             launch { pageLogo.await()?.let { logo = it; onChange?.invoke() } }
-            launch { pageBack.await()?.takeIf { it.width > it.height }?.let { back = it; full = true; onChange?.invoke() } }
+            launch { pageBack.await()?.takeIf { !locked && it.width > it.height }?.let { back = it; full = true; onChange?.invoke() } }
         }.also { first ->
             scope.launch {
                 first.join()
+                // dari Continue: beri waktu gambar asli halaman dulu, supaya tidak ganti dua kali
+                if (lastThumb.isNotBlank() && !full) delay(FALLBACK_WAIT_MS)
                 if (job !== first || (logo != null && full) || name.isBlank()) return@launch
                 val id = imdb(name) ?: return@launch
                 val l = logo ?: image("https://images.metahub.space/logo/medium/$id/img").await()
@@ -186,15 +193,16 @@ class LoadingSplash(c: Context) : FrameLayout(c) {
         addView(center, LayoutParams(dp(320), dp(130), Gravity.CENTER))
     }
 
-    private fun fadeIn(v: View) { v.alpha = 0f; v.animate().alpha(1f).setDuration(250).start() }
+    private fun fadeIn(v: View, ms: Long = 250L) { v.alpha = 0f; v.animate().alpha(1f).setDuration(ms).start() }
 
     private fun refresh() {
         val b = Art.back
         if (b !== shownBack) {
+            val swap = shownBack != null
             under.setImageBitmap(if (b == null) null else shownBack)
             back.setImageBitmap(b)
             shownBack = b
-            if (fade && b != null) fadeIn(back)
+            if (fade && b != null) fadeIn(back, if (swap) 600L else 250L)
         }
         val l = Art.logo
         if (l !== shownLogo) {

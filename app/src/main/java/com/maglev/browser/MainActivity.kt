@@ -195,7 +195,7 @@ class MainActivity : Activity() {
             else if (prefs.getBoolean("autoplay", false)) {
                 Art.prefetch(l, b)
                 // loading dari "lanjutkan menonton" belum punya gambar: pakai gambar halaman begitu ada
-                if (splash != null && l.isNotBlank() && guessSubtitle("", u).title.equals(wanted, true)) Art.load(t, l, b)
+                if (splash != null && l.isNotBlank() && guessSubtitle("", u).title.equals(wanted, true)) Art.load(t, l, b, keep = true)
             }
         }
         browser.onEvent = { name, data -> runOnUiThread { event(name, data as? Map<*, *>) } }
