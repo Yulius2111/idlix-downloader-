@@ -15,12 +15,11 @@ object PlayTap {
   if (window.top !== window) return;
   function read(){
     var logo = document.querySelector('.detail-content img.object-contain, img.object-contain[src*="tmdb.org"]');
-    var back = document.querySelector('img.backdrop-img');
-    var og = document.querySelector('meta[property="og:image"]');
+    var back = document.querySelector('img.backdrop-img, .detail-backdrop img');
     return {
       title: logo ? logo.alt : '',
       logo: logo ? (logo.currentSrc || logo.src) : '',
-      back: back ? (back.currentSrc || back.src) : (og ? og.content : '')
+      back: back ? (back.currentSrc || back.src) : ''
     };
   }
   function send(tap){ var m = read(); m.tap = tap; MaglevPlayTap.postMessage(JSON.stringify(m)); }

@@ -133,6 +133,7 @@ class PlayerActivity : Activity() {
         setContentView(root)
         view.subtitleView?.visibility = View.GONE   // subtitle digambar CaptionOverlay (kata bisa diketuk)
         immersive()
+        if (splash != null) @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         view.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.visibility = View.GONE
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
             overlay.setControls(v == View.VISIBLE)
@@ -184,7 +185,9 @@ class PlayerActivity : Activity() {
                 .setPreferredTextLanguages("en", "id", "in")
                 .setSelectUndeterminedTextLanguage(true).build()
             p.addListener(object : Player.Listener {
-                override fun onRenderedFirstFrame() = hideSplash()
+                override fun onRenderedFirstFrame() {
+                    if (splash != null) { Art.played(); hideSplash() }
+                }
 
                 override fun onPlayerError(error: PlaybackException) {
                     hideSplash()

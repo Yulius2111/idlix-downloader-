@@ -77,23 +77,21 @@ class MainActivity : Activity() {
         val tappedAt = System.currentTimeMillis()
         val wanted = guessSubtitle().title   // judul film saat diketuk
         Art.load(title.ifBlank { wanted }, logo, back)
+        Art.begin(this)
         val s = LoadingSplash(this)
         splash = s
         addContentView(s, FrameLayout.LayoutParams(-1, -1))
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         fullscreen(true)
         waiting = uiScope.launch {
-            var ticks = 0
             while (true) {
                 kotlinx.coroutines.delay(500)
-                ticks++
                 // hanya link yang terlihat setelah ketukan dan judulnya sama; link lama tidak dipakai
                 val item = browser.foundSince(tappedAt).lastOrNull {
                     it.url in masterUrls &&
                         guessSubtitle(it.pageTitle.ifBlank { curTitle }, it.pageUrl.ifBlank { curUrl }).title.equals(wanted, true)
                 }
-                if (item != null) { play(item); break }
-                if (ticks == 40) s.offerPage { closeSplash() }
+                if (item != null) { Art.linkFound(); play(item); break }
             }
         }
     }
@@ -274,6 +272,7 @@ class MainActivity : Activity() {
                 browser.setActive(false)   // suara player web dimatikan
                 startActivity(Intent(this@MainActivity, PlayerActivity::class.java)
                     .putExtra("art", chosen != null)
+                    .addFlags(if (chosen != null) Intent.FLAG_ACTIVITY_NO_ANIMATION else 0)
                     .putExtra("url", item.url)
                     .putExtra("title", g.title)
                     .putExtra("season", g.season ?: -1)
@@ -281,6 +280,7 @@ class MainActivity : Activity() {
                     .putExtra("year", g.year ?: -1)
                     .putExtra("headers", HashMap(headers))
                     .putStringArrayListExtra("subs", ArrayList(subs.distinct())))
+                if (chosen != null) @Suppress("DEPRECATION") overridePendingTransition(0, 0)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
